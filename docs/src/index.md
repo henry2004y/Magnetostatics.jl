@@ -36,6 +36,10 @@ B_exact = getB_loop(SVector(0.0, 0.0, 0.5), loop)
 
 ## Related Packages
 
+- [MagnetostaticsCore.jl](https://github.com/henry2004y/Magnetostatics.jl/tree/main/lib/MagnetostaticsCore):
+  Lightweight standalone core package (re-exported by `Magnetostatics.jl`) providing
+  the abstract interfaces, field algebra, and core analytical field primitives without
+  heavy numerical solver dependencies.
 - [FieldTracer.jl](https://github.com/henry2004y/FieldTracer.jl): Field-line tracing
   for analytical and reconstructed fields through a `(position, arc_length)` callback,
   and for numerical fields through component arrays on grids. See the
