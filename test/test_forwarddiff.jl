@@ -457,8 +457,10 @@ end
         @test J_xyz ≈ J_sv
 
         B_ip = zeros(3)
-        J_ip = ForwardDiff.jacobian((du, u) -> dip(du, u), B_ip, pt)
+        J_ip = ForwardDiff.jacobian((du, u) -> (du .= dip(u)), B_ip, pt)
         @test J_ip ≈ J_sv
+        @test ForwardDiff.jacobian(r -> dip(r, 1.0), pt) ≈ J_sv
+        @test ForwardDiff.derivative(t -> dip(pt, t), 1.0) == SVector(0.0, 0.0, 0.0)
 
         dip32 = Dipole(SA[0.0f0, 0.0f0, 1.0f0])
         pt32 = SA[0.5f0, 0.2f0, -0.3f0]

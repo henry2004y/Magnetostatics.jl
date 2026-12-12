@@ -7,6 +7,7 @@ or [Inverse methods](@ref inverse_methods). This page groups the public API by r
 
 ```@docs
 AbstractMagneticField
+MagnetostaticsCore.at
 AbstractCurrentSource
 AbstractSolver
 solve

@@ -19,6 +19,44 @@ function finite_diff_curl(f, r; h::Float64 = 1.0e-6)
     )
 end
 
+function _zero_alloc_eval2(field, r, t)
+    field(r, t)
+    return @allocated field(r, t)
+end
+
+function _zero_alloc_at(field, t)
+    MagnetostaticsCore.at(field, t)
+    return @allocated MagnetostaticsCore.at(field, t)
+end
+
+struct _MockBoundField{T <: AbstractFloat} <: AbstractMagneticField
+    val::SVector{3, T}
+end
+
+@inline (_f::_MockBoundField)(r) = _f.val
+
+struct _MockTDField{T <: AbstractFloat} <: AbstractMagneticField
+    scale::T
+end
+
+@inline function (f::_MockTDField{T})(r, t = nothing; frame::Symbol = :CART) where {T}
+    FT = float(promote_type(T, eltype(r)))
+    tf = t === nothing ? one(FT) : FT(t)
+    shift = frame === :GSM ? FT(10) : zero(FT)
+    return SVector{3, FT}(FT(f.scale) * tf + shift, FT(r[2]), FT(r[3]))
+end
+
+function MagnetostaticsCore.at(
+        f::_MockTDField{T}, t, frame::Symbol = :CART; scale::Real = one(T)
+    ) where {T}
+    FT = float(promote_type(T, typeof(scale)))
+    val = SVector{3, FT}(
+        FT(f.scale) * FT(t) * FT(scale) + (frame === :GSM ? FT(10) : zero(FT)),
+        zero(FT), zero(FT)
+    )
+    return _MockBoundField{FT}(val)
+end
+
 @testset "Dependencies remain lightweight" begin
     proj = joinpath(@__DIR__, "..", "Project.toml")
     txt = read(proj, String)
@@ -86,8 +124,9 @@ end
     @test finite_diff_curl(x -> vector_potential(ld, x), r2d) ≈ B2 atol = 1.0e-9
     @test current_density(ld, r2d) == SVector(0.0, 0.0, 0.0)
     dr = zeros(3)
-    @test ld(dr, r2d) === dr
+    dr .= ld(r2d)
     @test dr ≈ Vector(B2)
+    @test_throws ArgumentError ld(dr, r2d)
 end
 
 @testset "InfiniteWire, WireSegment, CurrentLoopAnalytic, ToroidalField" begin
@@ -169,6 +208,91 @@ end
     # Zero-allocation check on preallocated workspace
     allocs = @allocated evaluate!(ws, sh2, r_out)
     @test allocs == 0
+end
+
+@testset "Time-dependent interface and broadcasting" begin
+    let r = SVector(1.5, -0.4, 0.7),
+            u = UniformField(SVector(1.0, -2.0, 3.0)),
+            d = Dipole(SVector(0.0, 0.0, 1.0); k = 1.0),
+            w = InfiniteWire(1.0, 0.1; k = 1.0),
+            tf = ToroidalField(1.0; core_radius = 0.05),
+            ws = WireSegment([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 1.0; k = 1.0),
+            ld = LineDipole2D([0.0, 1.5], [0.2, -0.1]; r_min = 0.2, k = 1.0),
+            dr = zeros(3)
+        @test u(r, 2.0) == u(r)
+        @test d(r, nothing) == d(r)
+        @test d(r, :t0) == d(r)
+        @test ld(r[1], r[2]) == ld(r)
+        @test ld(r, 3.0) == ld(r)
+
+        u32 = UniformField(SVector(1.0f0, -2.0f0, 3.0f0))
+        r32 = SVector(0.3f0, -0.4f0, 0.5f0)
+        @test eltype(u32(r32, 2.5)) === Float32
+
+        cf_static = u + d + w + tf + ws
+        sf_static = 2.0 * d
+        rot = @SMatrix [
+            0.0 -1.0 0.0;
+            1.0 0.0 0.0;
+            0.0 0.0 1.0
+        ]
+        tr_static = rotate_field(translate_field(u, SVector(1.0, 0.0, 0.0)), rot)
+        for f in (u, d, ld, cf_static, sf_static, tr_static)
+            @test_throws ArgumentError f(dr, r)
+            @test_throws ArgumentError f(dr, (r[1], r[2], r[3]))
+        end
+
+        m1 = _MockTDField(2.0)
+        m2 = _MockTDField(3.0)
+        @test m1(r) == SVector(2.0, r[2], r[3])
+        @test m1(r, 3.0) == SVector(6.0, r[2], r[3])
+        @test m1(r, 3.0; frame = :GSM) == SVector(16.0, r[2], r[3])
+
+        mix = m1 + u
+        @test mix(r, 3.0) == m1(r, 3.0) + u(r)
+        @test (m1 + m2)(r, 3.0; frame = :GSM) ==
+            m1(r, 3.0; frame = :GSM) + m2(r, 3.0; frame = :GSM)
+        @test (2.0 * m1)(r, 3.0; frame = :GSM) == 2.0 * m1(r, 3.0; frame = :GSM)
+        @test_throws MethodError mix(r, 3.0; frame = :GSM)
+        @test_throws MethodError (2.0 * u)(r, 3.0; frame = :GSM)
+
+        tr_m = rotate_field(translate_field(m1, SVector(1.0, 0.0, 0.0)), rot)
+        @test tr_m(r, 3.0) ≈ rot * m1(rot' * r - SVector(1.0, 0.0, 0.0), 3.0)
+        @test_throws MethodError tr_m(r, 3.0; frame = :GSM)
+
+        @test MagnetostaticsCore.at(cf_static, 1.0) === cf_static
+        @test MagnetostaticsCore.at(sf_static, 1.0) === sf_static
+        @test MagnetostaticsCore.at(tr_static, 1.0) === tr_static
+
+        bound_mix = MagnetostaticsCore.at(mix, 2.0, :GSM)
+        @test bound_mix(r) == SVector(14.0, 0.0, 0.0) + u(r)
+        @test MagnetostaticsCore.at(m1 + m2, 2.0; scale = 3.0)(r) ==
+            SVector(30.0, 0.0, 0.0)
+        @test_throws MethodError MagnetostaticsCore.at(mix, 2.0; scale = 3.0)
+
+        m32 = _MockTDField(2.0f0)
+        tr_m32 = translate_field(m32, SVector(1.0f0, 0.0f0, 0.0f0))
+        bound_tr32 = MagnetostaticsCore.at(tr_m32, 2.0f0, :GSM)
+        @test eltype(bound_tr32(r32)) === Float32
+        @test bound_tr32(r32) == SVector(14.0f0, 0.0f0, 0.0f0)
+
+        @test _zero_alloc_eval2(cf_static, r, 1.0) == 0
+        @test _zero_alloc_at(mix, 2.0) == 0
+
+        rs = [SVector(1.0, 0.2, 0.3), SVector(0.5, -0.4, 0.8)]
+        ts = [1.0, 2.5]
+        @test d.(rs) == [d(p) for p in rs]
+        @test MagnetostaticsCore.at(m1, 2.0).(rs) ==
+            [MagnetostaticsCore.at(m1, 2.0)(p) for p in rs]
+        @test m1.(rs, ts) == [m1(p, t) for (p, t) in zip(rs, ts)]
+        @test vector_potential.(d, rs) == [vector_potential(d, p) for p in rs]
+        @test current_density.(d, rs) == [current_density(d, p) for p in rs]
+        bound_ts = MagnetostaticsCore.at.(m1, ts)
+        @test [b(r) for b in bound_ts] == [MagnetostaticsCore.at(m1, t)(r) for t in ts]
+
+        @test isempty(Test.detect_ambiguities(MagnetostaticsCore))
+        @test isempty(Test.detect_ambiguities(test_core_fields, MagnetostaticsCore))
+    end
 end
 
 end

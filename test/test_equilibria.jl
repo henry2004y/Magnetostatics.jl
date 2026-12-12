@@ -27,10 +27,11 @@ import Magnetostatics: besselj0, besselj1
         r_off = SVector(R0 + 0.5, 0.0, 0.5)
         @test poloidal_flux(eq, r_off) > 0.0
 
-        # In-place evaluation
+        # Copy into preallocated vector and evaluate with time argument
         dr = zeros(3)
-        eq(dr, r_off)
+        dr .= eq(r_off)
         @test dr ≈ eq(r_off)
+        @test eq(r_off, 1.0) ≈ eq(r_off)
 
         # Origin handling
         @test eq(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
