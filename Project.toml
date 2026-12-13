@@ -1,6 +1,6 @@
 name = "Magnetostatics"
 uuid = "e551bd30-f216-4325-9989-532520624021"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["Hongyang Zhou <hyzhou@umich.edu> and contributors"]
 
 [workspace]
@@ -23,7 +23,7 @@ MagnetostaticsCore = {path = "lib/MagnetostaticsCore"}
 FFTW = "1.10"
 LinearAlgebra = "1"
 LinearSolve = "5"
-MagnetostaticsCore = "0.2"
+MagnetostaticsCore = "0.3"
 PrecompileTools = "1.2"
 SparseArrays = "1"
 SpecialFunctions = "2.6"

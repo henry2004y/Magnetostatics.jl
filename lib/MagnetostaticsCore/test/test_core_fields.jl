@@ -193,31 +193,25 @@ end
 
 @testset "SphericalHarmonicField and Workspace" begin
     # Monopole degree 0 (nmax = 1)
-    sh0 = SphericalHarmonicField(fill(2.0, 1, 1), zeros(1, 1), 1.5; clamp_r = false)
+    sh0 = SphericalHarmonicField(fill(2.0, 1, 1), zeros(1, 1), 1.5)
     r_mono = SVector(2.0, -1.0, 1.5)
     @test sh0(r_mono) ≈ 2.0 * (1.5^2 / norm(r_mono)^3) * r_mono rtol = 1.0e-13
 
-    # Tilted 3D dipole (degree 1) matches Dipole including exact poles
+    # Tilted 3D dipole (degree 1) matches Dipole outside, inside r_ref, and at poles
     g1 = zeros(2, 2)
     h1 = zeros(2, 2)
     g1[2, 1] = 1.0
     g1[2, 2] = 0.3
     h1[2, 2] = -0.2
     d_tilt = Dipole([0.3, -0.2, 1.0]; k = 1.0)
-    sh_clamp = SphericalHarmonicField(g1, h1, 1.0)
-    sh_exact = SphericalHarmonicField(g1, h1, 1.0; clamp_r = false)
+    sh1 = SphericalHarmonicField(g1, h1, 1.0)
     r_out = SVector(1.4, -0.7, 0.9)
-    @test sh_clamp(r_out) ≈ d_tilt(r_out) rtol = 1.0e-13
-    @test sh_exact(r_out) ≈ d_tilt(r_out) rtol = 1.0e-13
-    @test sh_exact(SVector(0.0, 0.0, 2.0)) ≈ d_tilt(SVector(0.0, 0.0, 2.0)) rtol = 1.0e-13
-    @test sh_exact(SVector(0.0, 0.0, -2.0)) ≈ d_tilt(SVector(0.0, 0.0, -2.0)) rtol = 1.0e-13
-
-    # Inside r_ref: clamp_r = false follows exact 1/r^3, clamp_r = true clamps at r_ref
     r_in = SVector(0.3, -0.2, 0.36)
-    @test sh_exact(r_in) ≈ d_tilt(r_in) rtol = 1.0e-13
-    @test sh_clamp(r_in) ≈ d_tilt((1.0 / norm(r_in)) * r_in) rtol = 1.0e-13
-    @test sh_clamp(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
-    @test sh_exact(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
+    @test sh1(r_out) ≈ d_tilt(r_out) rtol = 1.0e-13
+    @test sh1(SVector(0.0, 0.0, 2.0)) ≈ d_tilt(SVector(0.0, 0.0, 2.0)) rtol = 1.0e-13
+    @test sh1(SVector(0.0, 0.0, -2.0)) ≈ d_tilt(SVector(0.0, 0.0, -2.0)) rtol = 1.0e-13
+    @test sh1(r_in) ≈ d_tilt(r_in) rtol = 1.0e-13
+    @test sh1(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
 
     # Higher degrees (even and odd), scalar vs SIMD parity, and workspace compatibility
     g = zeros(14, 14)
@@ -239,8 +233,19 @@ end
         sh_even(r_out) rtol = 1.0e-13
     @test_throws ArgumentError evaluate!(SphericalHarmonicWorkspace(2), sh2, r_out)
 
-    # Clamping inside r_ref keeps magnitude finite
-    @test all(isfinite, sh2(SVector(0.4, 0.1, 0.1)))
+    # Scalar-vs-SIMD parity inside r_ref and r_ref-rescaling invariance
+    r_in2 = SVector(0.4, 0.1, 0.1)
+    @test all(isfinite, sh2(r_in2))
+    @test MagnetostaticsCore._eval_sh_scalar(sh2, r_in2, Float64) ≈
+        sh2(r_in2) rtol = 1.0e-12
+    r_ref2 = 2.0 * r_ref
+    g_s = [g[l + 1, m + 1] * (r_ref / r_ref2)^(l + 2) for l in 0:4, m in 0:4]
+    h_s = [h[l + 1, m + 1] * (r_ref / r_ref2)^(l + 2) for l in 0:4, m in 0:4]
+    sh_orig = SphericalHarmonicField(g[1:5, 1:5], h[1:5, 1:5], r_ref)
+    sh_scaled = SphericalHarmonicField(g_s, h_s, r_ref2)
+    @test sh_scaled(SVector(2.3, -1.1, 0.8)) ≈
+        sh_orig(SVector(2.3, -1.1, 0.8)) rtol = 1.0e-13
+    @test sh_scaled(r_in) ≈ sh_orig(r_in) rtol = 1.0e-13
 
     # Zero-allocation checks (Float64 SIMD + Float32 scalar)
     @test _zero_alloc_eval(sh2, r_out) == 0
@@ -272,7 +277,7 @@ end
     g_bf = zeros(BigFloat, 3, 3)
     h_bf = zeros(BigFloat, 3, 3)
     g_bf[3, 3] = one(BigFloat)
-    sh_bf = SphericalHarmonicField(g_bf, h_bf, one(BigFloat); clamp_r = false)
+    sh_bf = SphericalHarmonicField(g_bf, h_bf, one(BigFloat))
     r_bf = SVector(one(BigFloat), zero(BigFloat), zero(BigFloat))
     B_bf = sh_bf(r_bf)
     @test eltype(B_bf) === BigFloat

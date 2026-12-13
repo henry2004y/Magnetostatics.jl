@@ -109,14 +109,30 @@ end
 """
     SphericalHarmonicField{T} <: AbstractMagneticField
 
-Immutable, thread-safe Schmidt semi-normalized spherical-harmonic magnetic field:
-`V = r_ref ∑_{n=0}^{N} (r_ref / r_eff)^{n+1} ∑_{m=0}^n P_n^m(cosθ)(g_{nm} cos mφ + h_{nm} sin mφ)`,
-`B = -∇V`.
+Immutable, thread-safe Schmidt semi-normalized spherical-harmonic field for `r > 0`:
+`V = r_ref ∑_{n=0}^N (r_ref / r)^{n+1} ∑_{m=0}^n P_n^m(cosθ) ×`
+`(g_{nm} cos mφ + h_{nm} sin mφ)`, `B = -∇V` (returning zero at `r == center`).
 
-When `clamp_r = true` (default, BATSRUS / planetary crustal convention),
-`r_eff = max(r, r_ref)` clamps the radial falloff at the reference surface `r_ref`.
-Set `clamp_r = false` for exact `r_eff = r` main-field models (e.g., IGRF) inside the
-reference sphere.
+Valid only outside the field sources. Below the altitude of the data the coefficients
+were fitted to, downward continuation amplifies high-degree errors as
+`(r_ref / r)^(n + 2)`.
+
+If bounded values inside a radius `r_min` are needed (e.g., interior body cells in a
+simulation), wrap the field:
+
+```julia
+struct RadialClamp{F <: AbstractMagneticField, T} <: AbstractMagneticField
+    field::F
+    center::SVector{3, T}
+    r_min::T
+end
+
+function (w::RadialClamp)(r)
+    d = r - w.center
+    ρ = norm(d)
+    return 0 < ρ < w.r_min ? w.field(w.center + (w.r_min / ρ) * d) : w.field(r)
+end
+```
 
 Evaluates directly via `field(r)` with zero heap allocations.
 """
@@ -126,14 +142,12 @@ struct SphericalHarmonicField{T <: AbstractFloat} <: AbstractMagneticField
     nmax::Int
     g::Matrix{T}
     h::Matrix{T}
-    clamp_r::Bool
 
     function SphericalHarmonicField(
             g::AbstractMatrix,
             h::AbstractMatrix,
             r_ref::Real;
             center::AbstractVector = SVector(0, 0, 0),
-            clamp_r::Bool = true
         )
         n = size(g, 1)
         n >= 1 || throw(ArgumentError("coefficient matrices must be non-empty"))
@@ -147,7 +161,6 @@ struct SphericalHarmonicField{T <: AbstractFloat} <: AbstractMagneticField
             n,
             Matrix{T}(g),
             Matrix{T}(h),
-            clamp_r
         )
     end
 end
@@ -199,12 +212,11 @@ function _eval_sh_pines(
     end
     r² = xc * xc + yc * yc + zc * zc
     r² <= zero(FT) && return zero(SVector{3, FT})
-    r_mag = sqrt(r²)
-    inv_r = inv(r_mag)
+    inv_r = inv(sqrt(r²))
     xhat = xc * inv_r
     yhat = yc * inv_r
     zhat = zc * inv_r
-    a = field.clamp_r && r_mag < FT(field.r_ref) ? one(FT) : FT(field.r_ref) * inv_r
+    a = FT(field.r_ref) * inv_r
     a² = a * a
     na² = -a²
     ξ = a * xhat
@@ -294,13 +306,12 @@ function _eval_sh_simd2(field::SphericalHarmonicField{Float64}, r)
     ρ² = xc * xc + yc * yc
     r² = ρ² + zc * zc
     r² <= 0.0 && return zero(SVector{3, Float64})
-    r_mag = sqrt(r²)
-    inv_r = inv(r_mag)
+    inv_r = inv(sqrt(r²))
     ρ = sqrt(ρ²)
     sinθ = ρ * inv_r
     cosθ = zc * inv_r
     sinφ, cosφ = iszero(ρ) ? (0.0, 1.0) : (yc / ρ, xc / ρ)
-    a = field.clamp_r && r_mag < field.r_ref ? 1.0 : field.r_ref * inv_r
+    a = field.r_ref * inv_r
     a² = a * a
     na² = -a²
     acosθ = a * cosθ
