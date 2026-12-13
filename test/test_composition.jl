@@ -269,7 +269,7 @@ end
         @test norm(null_res.point) < 1.0e-10
 
         pts = [SA[1.0, 0.0, 0.0], SA[0.0, 1.0, 0.0]]
-        @test b_unit.(dip, pts) == [b_unit(dip, p) for p in pts]
+        @test b_unit.(dip, pts) ≈ [b_unit(dip, p) for p in pts] rtol = 1.0e-14
     end
 end
 

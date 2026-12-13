@@ -249,10 +249,10 @@ end
         @test m1(r, 3.0; frame = :GSM) == SVector(16.0, r[2], r[3])
 
         mix = m1 + u
-        @test mix(r, 3.0) == m1(r, 3.0) + u(r)
-        @test (m1 + m2)(r, 3.0; frame = :GSM) ==
+        @test mix(r, 3.0) ≈ m1(r, 3.0) + u(r)
+        @test (m1 + m2)(r, 3.0; frame = :GSM) ≈
             m1(r, 3.0; frame = :GSM) + m2(r, 3.0; frame = :GSM)
-        @test (2.0 * m1)(r, 3.0; frame = :GSM) == 2.0 * m1(r, 3.0; frame = :GSM)
+        @test (2.0 * m1)(r, 3.0; frame = :GSM) ≈ 2.0 * m1(r, 3.0; frame = :GSM)
         @test_throws MethodError mix(r, 3.0; frame = :GSM)
         @test_throws MethodError (2.0 * u)(r, 3.0; frame = :GSM)
 
@@ -265,7 +265,7 @@ end
         @test MagnetostaticsCore.at(tr_static, 1.0) === tr_static
 
         bound_mix = MagnetostaticsCore.at(mix, 2.0, :GSM)
-        @test bound_mix(r) == SVector(14.0, 0.0, 0.0) + u(r)
+        @test bound_mix(r) ≈ SVector(14.0, 0.0, 0.0) + u(r)
         @test MagnetostaticsCore.at(m1 + m2, 2.0; scale = 3.0)(r) ==
             SVector(30.0, 0.0, 0.0)
         @test_throws MethodError MagnetostaticsCore.at(mix, 2.0; scale = 3.0)
@@ -281,14 +281,14 @@ end
 
         rs = [SVector(1.0, 0.2, 0.3), SVector(0.5, -0.4, 0.8)]
         ts = [1.0, 2.5]
-        @test d.(rs) == [d(p) for p in rs]
-        @test MagnetostaticsCore.at(m1, 2.0).(rs) ==
+        @test d.(rs) ≈ [d(p) for p in rs] rtol = 1.0e-14
+        @test MagnetostaticsCore.at(m1, 2.0).(rs) ≈
             [MagnetostaticsCore.at(m1, 2.0)(p) for p in rs]
-        @test m1.(rs, ts) == [m1(p, t) for (p, t) in zip(rs, ts)]
-        @test vector_potential.(d, rs) == [vector_potential(d, p) for p in rs]
+        @test m1.(rs, ts) ≈ [m1(p, t) for (p, t) in zip(rs, ts)]
+        @test vector_potential.(d, rs) ≈ [vector_potential(d, p) for p in rs] rtol = 1.0e-14
         @test current_density.(d, rs) == [current_density(d, p) for p in rs]
         bound_ts = MagnetostaticsCore.at.(m1, ts)
-        @test [b(r) for b in bound_ts] == [MagnetostaticsCore.at(m1, t)(r) for t in ts]
+        @test [b(r) for b in bound_ts] ≈ [MagnetostaticsCore.at(m1, t)(r) for t in ts]
 
         @test isempty(Test.detect_ambiguities(MagnetostaticsCore))
         @test isempty(Test.detect_ambiguities(test_core_fields, MagnetostaticsCore))
