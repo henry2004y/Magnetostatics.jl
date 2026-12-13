@@ -19,6 +19,21 @@ function finite_diff_curl(f, r; h::Float64 = 1.0e-6)
     )
 end
 
+function _zero_alloc_eval(field, r)
+    field(r)
+    return @allocated field(r)
+end
+
+function _zero_alloc_eval_xyz(field, x, y, z)
+    field(x, y, z)
+    return @allocated field(x, y, z)
+end
+
+function _zero_alloc_ws(ws, field, r)
+    evaluate!(ws, field, r)
+    return @allocated evaluate!(ws, field, r)
+end
+
 function _zero_alloc_eval2(field, r, t)
     field(r, t)
     return @allocated field(r, t)
@@ -177,37 +192,81 @@ end
 end
 
 @testset "SphericalHarmonicField and Workspace" begin
-    # Axial dipole g[2, 1] = g_1^0 should match Dipole along z
-    g = zeros(4, 4)
-    h = zeros(4, 4)
-    g[2, 1] = 1.0
-    r_ref = 1.0
-    sh = SphericalHarmonicField(g, h, r_ref)
-    ws = SphericalHarmonicWorkspace(sh.nmax)
+    # Monopole degree 0 (nmax = 1)
+    sh0 = SphericalHarmonicField(fill(2.0, 1, 1), zeros(1, 1), 1.5; clamp_r = false)
+    r_mono = SVector(2.0, -1.0, 1.5)
+    @test sh0(r_mono) ≈ 2.0 * (1.5^2 / norm(r_mono)^3) * r_mono rtol = 1.0e-13
 
-    # Schmidt g_1^0 corresponds to dipole M = [0, 0, +g_1^0 * r_ref^3 / k] with B = (3(M⋅r̂)r̂ - M)/r^3
-    d_eq = Dipole([0.0, 0.0, 1.0]; k = 1.0)
+    # Tilted 3D dipole (degree 1) matches Dipole including exact poles
+    g1 = zeros(2, 2)
+    h1 = zeros(2, 2)
+    g1[2, 1] = 1.0
+    g1[2, 2] = 0.3
+    h1[2, 2] = -0.2
+    d_tilt = Dipole([0.3, -0.2, 1.0]; k = 1.0)
+    sh_clamp = SphericalHarmonicField(g1, h1, 1.0)
+    sh_exact = SphericalHarmonicField(g1, h1, 1.0; clamp_r = false)
     r_out = SVector(1.4, -0.7, 0.9)
-    B_sh = sh(r_out)
-    @test B_sh ≈ d_eq(r_out) rtol = 1.0e-12
-    @test evaluate!(ws, sh, r_out) ≈ B_sh
+    @test sh_clamp(r_out) ≈ d_tilt(r_out) rtol = 1.0e-13
+    @test sh_exact(r_out) ≈ d_tilt(r_out) rtol = 1.0e-13
+    @test sh_exact(SVector(0.0, 0.0, 2.0)) ≈ d_tilt(SVector(0.0, 0.0, 2.0)) rtol = 1.0e-13
+    @test sh_exact(SVector(0.0, 0.0, -2.0)) ≈ d_tilt(SVector(0.0, 0.0, -2.0)) rtol = 1.0e-13
 
-    # Mixed degree n=1,2,3 (tilted dipole + quadrupole)
-    g[2, 2] = 0.3
-    h[2, 2] = -0.2
-    g[3, 1] = 0.4
-    g[3, 2] = -0.15
-    h[3, 3] = 0.25
+    # Inside r_ref: clamp_r = false follows exact 1/r^3, clamp_r = true clamps at r_ref
+    r_in = SVector(0.3, -0.2, 0.36)
+    @test sh_exact(r_in) ≈ d_tilt(r_in) rtol = 1.0e-13
+    @test sh_clamp(r_in) ≈ d_tilt((1.0 / norm(r_in)) * r_in) rtol = 1.0e-13
+    @test sh_clamp(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
+    @test sh_exact(SVector(0.0, 0.0, 0.0)) == SVector(0.0, 0.0, 0.0)
+
+    # Higher degrees (even and odd), scalar vs SIMD parity, and workspace compatibility
+    g = zeros(14, 14)
+    h = zeros(14, 14)
+    for l in 1:13, m in 0:l
+        g[l + 1, m + 1] = 0.05 * cos(0.7 * l + 0.3 * m)
+        m > 0 && (h[l + 1, m + 1] = 0.04 * sin(0.5 * l - 0.9 * m))
+    end
+    r_ref = 1.0
     sh2 = SphericalHarmonicField(g, h, r_ref; center = [0.2, -0.1, 0.05])
-    B_ws = evaluate!(ws, sh2, r_out)
-    @test B_ws ≈ sh2(r_out) rtol = 1.0e-13
+    sh_even = SphericalHarmonicField(
+        g[1:13, 1:13], h[1:13, 1:13], r_ref; center = [0.2, -0.1, 0.05]
+    )
+    ws = SphericalHarmonicWorkspace(sh2.nmax)
+    @test evaluate!(ws, sh2, r_out) ≈ sh2(r_out) rtol = 1.0e-14
+    @test MagnetostaticsCore._eval_sh_scalar(sh2, r_out, Float64) ≈
+        sh2(r_out) rtol = 1.0e-13
+    @test MagnetostaticsCore._eval_sh_scalar(sh_even, r_out, Float64) ≈
+        sh_even(r_out) rtol = 1.0e-13
+    @test_throws ArgumentError evaluate!(SphericalHarmonicWorkspace(2), sh2, r_out)
 
     # Clamping inside r_ref keeps magnitude finite
-    @test all(isfinite, evaluate!(ws, sh2, SVector(0.4, 0.1, 0.1)))
+    @test all(isfinite, sh2(SVector(0.4, 0.1, 0.1)))
 
-    # Zero-allocation check on preallocated workspace
-    allocs = @allocated evaluate!(ws, sh2, r_out)
-    @test allocs == 0
+    # Zero-allocation checks (Float64 SIMD + Float32 scalar)
+    @test _zero_alloc_eval(sh2, r_out) == 0
+    @test _zero_alloc_eval_xyz(sh2, r_out[1], r_out[2], r_out[3]) == 0
+    @test _zero_alloc_ws(ws, sh2, r_out) == 0
+    sh32 = SphericalHarmonicField(
+        Float32.(g), Float32.(h), Float32(r_ref); center = Float32[0.2, -0.1, 0.05]
+    )
+    r32 = SVector(1.4f0, -0.7f0, 0.9f0)
+    @test eltype(sh32(r32)) === Float32
+    @test sh32(r32) ≈ Float32.(sh2(r_out)) rtol = 1.0e-5
+    @test _zero_alloc_eval(sh32, r32) == 0
+
+    # Thread-safe concurrent evaluation across multiple degrees
+    sh4 = SphericalHarmonicField(g[1:4, 1:4], h[1:4, 1:4], r_ref)
+    pts_t = [SVector(1.2 + 0.05 * i, -0.4, 0.6) for i in 1:16]
+    ref_4 = [sh4(p) for p in pts_t]
+    ref_14 = [sh2(p) for p in pts_t]
+    out_4 = Vector{SVector{3, Float64}}(undef, length(pts_t))
+    out_14 = Vector{SVector{3, Float64}}(undef, length(pts_t))
+    Threads.@threads for i in eachindex(pts_t)
+        out_4[i] = sh4(pts_t[i])
+        out_14[i] = sh2(pts_t[i])
+    end
+    @test out_4 == ref_4
+    @test out_14 == ref_14
 end
 
 @testset "Time-dependent interface and broadcasting" begin

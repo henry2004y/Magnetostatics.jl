@@ -476,6 +476,36 @@ end
             tanh(r_check[3])
         @test ForwardDiff.derivative(I -> Solenoid(0.5, 1.0, I)(r_check)[3], 100.0) ≈
             Solenoid(0.5, 1.0, 1.0)(r_check)[3]
+
+        g_sh = zeros(4, 4)
+        h_sh = zeros(4, 4)
+        g_sh[2, 1] = 1.0
+        g_sh[2, 2] = 0.3
+        h_sh[2, 2] = -0.2
+        g_sh[3, 1] = 0.4
+        g_sh[4, 2] = -0.15
+        h_sh[4, 3] = 0.25
+        sh_clamped = SphericalHarmonicField(g_sh, h_sh, 1.0)
+        sh_exact = SphericalHarmonicField(g_sh, h_sh, 1.0; clamp_r = false)
+        r_out_sh = SA[1.4, -0.7, 0.9]
+        r_in_sh = SA[0.3, -0.2, 0.4]
+        @test ForwardDiff.jacobian(sh_clamped, r_out_sh) ≈
+            field_jacobian(sh_clamped, r_out_sh; h = 1.0e-6) rtol = 1.0e-6
+        @test ForwardDiff.jacobian(sh_exact, r_out_sh) ≈
+            field_jacobian(sh_exact, r_out_sh; h = 1.0e-6) rtol = 1.0e-6
+        @test ForwardDiff.jacobian(sh_exact, r_in_sh) ≈
+            field_jacobian(sh_exact, r_in_sh; h = 1.0e-6) rtol = 1.0e-6
+        sh32_fd = SphericalHarmonicField(
+            Float32.(g_sh), Float32.(h_sh), 1.0f0; clamp_r = false
+        )
+        @test eltype(ForwardDiff.jacobian(sh32_fd, SA[1.4f0, -0.7f0, 0.9f0])) === Float32
+        r_dual = SA[
+            ForwardDiff.Dual(1.4, 1.0, 0.0),
+            ForwardDiff.Dual(-0.7, 0.0, 1.0),
+            ForwardDiff.Dual(0.9, 0.0, 0.0),
+        ]
+        sh_exact(r_dual)
+        @test (@allocated sh_exact(r_dual)) == 0
     end
 end
 
