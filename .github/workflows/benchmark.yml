@@ -1,15 +1,18 @@
 name: Benchmarks
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [ main ]
     paths:
       - "src/**"
       - "lib/**"
       - "Project.toml"
       - "benchmark/**"
+      - ".github/workflows/benchmark.yml"
+
 permissions:
-  pull-requests: write    # action needs to post a comment
+  contents: read
+  pull-requests: write    # action needs to post a comment on same-repo PRs
 
 jobs:
   bench:
@@ -18,3 +21,4 @@ jobs:
       - uses: MilesCranmer/AirspeedVelocity.jl@action-v1
         with:
           julia-version: '1'
+          job-summary: ${{ github.event.pull_request.head.repo.full_name != github.repository }}

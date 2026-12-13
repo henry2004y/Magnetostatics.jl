@@ -476,6 +476,58 @@ end
             tanh(r_check[3])
         @test ForwardDiff.derivative(I -> Solenoid(0.5, 1.0, I)(r_check)[3], 100.0) ≈
             Solenoid(0.5, 1.0, 1.0)(r_check)[3]
+
+        g_sh = zeros(4, 4)
+        h_sh = zeros(4, 4)
+        g_sh[2, 1] = 1.0
+        g_sh[2, 2] = 0.3
+        h_sh[2, 2] = -0.2
+        g_sh[3, 1] = 0.4
+        g_sh[4, 2] = -0.15
+        h_sh[4, 3] = 0.25
+        sh_clamped = SphericalHarmonicField(g_sh, h_sh, 1.0)
+        sh_exact = SphericalHarmonicField(g_sh, h_sh, 1.0; clamp_r = false)
+        r_out_sh = SA[1.4, -0.7, 0.9]
+        r_in_sh = SA[0.3, -0.2, 0.4]
+        @test ForwardDiff.jacobian(sh_clamped, r_out_sh) ≈
+            field_jacobian(sh_clamped, r_out_sh; h = 1.0e-6) rtol = 1.0e-6
+        @test ForwardDiff.jacobian(sh_exact, r_out_sh) ≈
+            field_jacobian(sh_exact, r_out_sh; h = 1.0e-6) rtol = 1.0e-6
+        @test ForwardDiff.jacobian(sh_exact, r_in_sh) ≈
+            field_jacobian(sh_exact, r_in_sh; h = 1.0e-6) rtol = 1.0e-6
+        sh32_fd = SphericalHarmonicField(
+            Float32.(g_sh), Float32.(h_sh), 1.0f0; clamp_r = false
+        )
+        @test eltype(ForwardDiff.jacobian(sh32_fd, SA[1.4f0, -0.7f0, 0.9f0])) === Float32
+        r_dual = SA[
+            ForwardDiff.Dual(1.4, 1.0, 0.0),
+            ForwardDiff.Dual(-0.7, 0.0, 1.0),
+            ForwardDiff.Dual(0.9, 0.0, 0.0),
+        ]
+        sh_exact(r_dual)
+        @test (@allocated sh_exact(r_dual)) == 0
+
+        # Pole Jacobian accuracy (Dipole and higher-degree SphericalHarmonicField)
+        g_dip_sh = zeros(2, 2)
+        h_dip_sh = zeros(2, 2)
+        g_dip_sh[2, 1] = 1.0
+        g_dip_sh[2, 2] = 0.3
+        h_dip_sh[2, 2] = -0.2
+        sh_dip = SphericalHarmonicField(g_dip_sh, h_dip_sh, 1.0; clamp_r = false)
+        dip_sh = Dipole(SA[0.3, -0.2, 1.0]; k = 1.0)
+        for pole in (SA[0.0, 0.0, 2.0], SA[0.0, 0.0, -2.0])
+            @test ForwardDiff.jacobian(sh_dip, pole) ≈
+                ForwardDiff.jacobian(dip_sh, pole) rtol = 1.0e-13
+            @test ForwardDiff.jacobian(sh_exact, pole) ≈
+                field_jacobian(sh_exact, pole; h = 1.0e-6) rtol = 1.0e-6
+        end
+        r_dual_pole = SA[
+            ForwardDiff.Dual(0.0, 1.0, 0.0),
+            ForwardDiff.Dual(0.0, 0.0, 1.0),
+            ForwardDiff.Dual(2.0, 0.0, 0.0),
+        ]
+        sh_exact(r_dual_pole)
+        @test (@allocated sh_exact(r_dual_pole)) == 0
     end
 end
 

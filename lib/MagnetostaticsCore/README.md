@@ -14,4 +14,4 @@ Provides:
 - Analytical primitives supporting both SI (`μ₀ / 4π`) and normalized code units (`k`):
   `UniformField`, `Dipole`, `LineDipole2D`, `InfiniteWire`, `WireSegment`,
   `CurrentLoop`, `CurrentLoopAnalytic`, `ToroidalField`, and
-  `SphericalHarmonicField` with thread-safe `SphericalHarmonicWorkspace`.
+  zero-allocation `SphericalHarmonicField` (with optional radial clamping `clamp_r`).
