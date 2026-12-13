@@ -267,6 +267,21 @@ end
     end
     @test out_4 == ref_4
     @test out_14 == ref_14
+
+    # High-precision BigFloat uses full-precision recurrence constants (not Float64 cache)
+    g_bf = zeros(BigFloat, 3, 3)
+    h_bf = zeros(BigFloat, 3, 3)
+    g_bf[3, 3] = one(BigFloat)
+    sh_bf = SphericalHarmonicField(g_bf, h_bf, one(BigFloat); clamp_r = false)
+    r_bf = SVector(one(BigFloat), zero(BigFloat), zero(BigFloat))
+    B_bf = sh_bf(r_bf)
+    @test eltype(B_bf) === BigFloat
+    exact_bx = BigFloat(3) * sqrt(BigFloat(3)) / BigFloat(2)
+    @test abs(B_bf[1] - exact_bx) < BigFloat(1.0e-70)
+    @test B_bf[2] == zero(BigFloat) && B_bf[3] == zero(BigFloat)
+    g_f64 = [0.0 0.0 0.0; 0.0 0.0 0.0; 0.0 0.0 1.0]
+    sh_f64_g22 = SphericalHarmonicField(g_f64, zeros(3, 3), 1.0)
+    @test abs(sh_f64_g22(r_bf)[1] - exact_bx) < BigFloat(1.0e-70)
 end
 
 @testset "Time-dependent interface and broadcasting" begin

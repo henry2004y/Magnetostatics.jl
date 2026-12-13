@@ -152,18 +152,43 @@ struct SphericalHarmonicField{T <: AbstractFloat} <: AbstractMagneticField
     end
 end
 
-@inline function _sph_to_cart(
-        br::FT, bth::FT, bph::FT, sinθ::FT, cosθ::FT, sinφ::FT, cosφ::FT
+@inline _high_precision(::Type{FT}) where {FT} = eps(FT) < eps(Float64)
+
+@inline function _schmidt_ag0(tab::_SchmidtTable, idx0::Int, ::Int, ::Type{FT}) where {FT}
+    @inbounds return (FT(tab.α[idx0]), FT(tab.γ[idx0]))
+end
+@inline function _schmidt_ag0(::Nothing, ::Int, l::Int, ::Type{FT}) where {FT}
+    return (FT(2 * l - 1) / FT(l), FT(l - 1) / FT(l))
+end
+
+@inline function _schmidt_ag(
+        tab::_SchmidtTable, idx::Int, ::Int, ::Int, ::Type{FT}
     ) where {FT}
-    return SVector{3, FT}(
-        br * (sinθ * cosφ) + bth * (cosθ * cosφ) - bph * sinφ,
-        br * (sinθ * sinφ) + bth * (cosθ * sinφ) + bph * cosφ,
-        br * cosθ - bth * sinθ
-    )
+    @inbounds return (FT(tab.α[idx]), FT(tab.γ[idx]))
+end
+@inline function _schmidt_ag(::Nothing, ::Int, l::Int, m::Int, ::Type{FT}) where {FT}
+    sv = sqrt(FT((l - m) * (l + m)))
+    sp = sqrt(FT((l + 1 - m) * (l + 1 + m)))
+    return (FT(2 * l + 1) / sp, sv / sp)
+end
+
+@inline function _schmidt_sec(tab::_SchmidtTable, m::Int, ::Type{FT}) where {FT}
+    @inbounds return FT(tab.sec[m])
+end
+@inline function _schmidt_sec(::Nothing, m::Int, ::Type{FT}) where {FT}
+    return sqrt(FT(2 * m + 1) / FT(2 * m + 2))
 end
 
 function _eval_sh_scalar(
         field::SphericalHarmonicField{T}, r, ::Type{FT}
+    ) where {T, FT}
+    tab = _high_precision(FT) ? nothing : _schmidt_table(field.nmax - 1)
+    return _eval_sh_pines(field, r, FT, tab)
+end
+
+# Pole-smooth Cartesian Pines recurrence preserves exact derivatives at both poles.
+function _eval_sh_pines(
+        field::SphericalHarmonicField{T}, r, ::Type{FT}, tab
     ) where {T, FT}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
@@ -172,86 +197,90 @@ function _eval_sh_scalar(
         yc = FT(r[2]) - FT(field.center[2])
         zc = FT(r[3]) - FT(field.center[3])
     end
-    ρ² = xc * xc + yc * yc
-    r² = ρ² + zc * zc
+    r² = xc * xc + yc * yc + zc * zc
     r² <= zero(FT) && return zero(SVector{3, FT})
     r_mag = sqrt(r²)
     inv_r = inv(r_mag)
-    ρ = sqrt(ρ²)
-    sinθ = ρ * inv_r
-    cosθ = zc * inv_r
-    sinφ, cosφ = iszero(ρ) ? (zero(FT), one(FT)) : (yc / ρ, xc / ρ)
+    xhat = xc * inv_r
+    yhat = yc * inv_r
+    zhat = zc * inv_r
     a = field.clamp_r && r_mag < FT(field.r_ref) ? one(FT) : FT(field.r_ref) * inv_r
     a² = a * a
     na² = -a²
-    acosθ = a * cosθ
-    asinθ = a * sinθ
+    ξ = a * xhat
+    η = a * yhat
+    ζ = a * zhat
     N = field.nmax - 1
-    tab = _schmidt_table(N)
     g = field.g
     h = field.h
 
     @inbounds begin
-        Br = FT(g[1, 1]) * a²
-        Bθ = zero(FT)
-        P, P₋, D, D₋ = a², zero(FT), zero(FT), zero(FT)
+        R = a²
+        R₋ = zero(FT)
+        D = zero(FT)
+        D₋ = zero(FT)
+        Ar = R * FT(g[1, 1])
+        Az = zero(FT)
         idx0 = 1
         for l in 1:N
-            α = FT(tab.α[idx0])
-            γ = FT(tab.γ[idx0])
+            α, γ = _schmidt_ag0(tab, idx0, l, FT)
             idx0 += l
-            P, P₋ = muladd(α * acosθ, P, (γ * na²) * P₋), P
-            D, D₋ = muladd(α, muladd(acosθ, D, -asinθ * P₋), (γ * na²) * D₋), D
+            R, R₋ = muladd(α * ζ, R, (γ * na²) * R₋), R
+            D, D₋ = muladd(α * a, muladd(zhat, D, R₋), (γ * na²) * D₋), D
             gl = FT(g[l + 1, 1])
-            Br = muladd((l + 1) * gl, P, Br)
-            Bθ = muladd(gl, D, Bθ)
+            Ar = muladd(muladd(FT(l + 1), R, zhat * D), gl, Ar)
+            Az = muladd(D, gl, Az)
         end
 
-        S₀ = zero(FT)
-        S₁ = zero(FT)
-        S₂ = zero(FT)
-        Bφ = zero(FT)
-        Qmm = a² * a
-        sin_mφ = zero(FT)
-        cos_mφ = one(FT)
+        Ax = zero(FT)
+        Ay = zero(FT)
+        C_prev = one(FT)
+        S_prev = zero(FT)
+        Rmm = a²
         for m in 1:N
-            s_next = muladd(sin_mφ, cosφ, cos_mφ * sinφ)
-            c_next = muladd(cos_mφ, cosφ, -sin_mφ * sinφ)
-            sin_mφ, cos_mφ = s_next, c_next
-            s₀ = zero(FT)
-            s₁ = zero(FT)
-            s₂ = zero(FT)
-            sφ = zero(FT)
-            Q = Qmm
-            Q₋ = zero(FT)
+            C_m = muladd(C_prev, ξ, -S_prev * η)
+            S_m = muladd(S_prev, ξ, C_prev * η)
+            R = Rmm
+            R₋ = zero(FT)
+            D = zero(FT)
+            D₋ = zero(FT)
+            sx = zero(FT)
+            sy = zero(FT)
             idx = _tri_idx(m, m)
             for l in m:N
-                α = FT(tab.α[idx])
-                γ = FT(tab.γ[idx])
-                sv = FT(tab.s[idx])
-                idx += l + 1
                 gl = FT(g[l + 1, m + 1])
                 hl = FT(h[l + 1, m + 1])
-                Y = muladd(gl, cos_mφ, hl * sin_mφ)
-                YQ = Y * Q
-                s₀ += YQ
-                s₁ = muladd(l, YQ, s₁)
-                s₂ = muladd(Y, sv * Q₋, s₂)
-                sφ = muladd(muladd(hl, cos_mφ, -gl * sin_mφ), Q, sφ)
-                Q, Q₋ = muladd(α * acosθ, Q, (γ * na²) * Q₋), Q
+                Y = muladd(gl, C_m, hl * S_m)
+                Ar = muladd(muladd(FT(l + m + 1), R, zhat * D), Y, Ar)
+                Az = muladd(D, Y, Az)
+                sx = muladd(muladd(gl, C_prev, hl * S_prev), R, sx)
+                sy = muladd(muladd(hl, C_prev, -gl * S_prev), R, sy)
+                if l < N
+                    α, γ = _schmidt_ag(tab, idx, l, m, FT)
+                    idx += l + 1
+                    R, R₋ = muladd(α * ζ, R, (γ * na²) * R₋), R
+                    D, D₋ = muladd(α * a, muladd(zhat, D, R₋), (γ * na²) * D₋), D
+                end
             end
-            S₀ += s₀
-            S₁ += s₁
-            S₂ += s₂
-            Bφ = muladd(m, sφ, Bφ)
-            Qmm *= FT(tab.sec[m]) * asinθ
+            ma = FT(m) * a
+            Ax = muladd(ma, sx, Ax)
+            Ay = muladd(ma, sy, Ay)
+            C_prev, S_prev = C_m, S_m
+            m < N && (Rmm *= _schmidt_sec(tab, m, FT))
         end
 
-        br = Br + sinθ * (S₀ + S₁)
-        bth = -Bθ - cosθ * S₁ + a * S₂
-        bph = -Bφ
-        return _sph_to_cart(br, bth, bph, sinθ, cosθ, sinφ, cosφ)
+        return SVector{3, FT}(Ar * xhat - Ax, Ar * yhat - Ay, Ar * zhat - Az)
     end
+end
+
+@inline function _sph_to_cart(
+        br::FT, bth::FT, bph::FT, sinθ::FT, cosθ::FT, sinφ::FT, cosφ::FT
+    ) where {FT}
+    return SVector{3, FT}(
+        br * (sinθ * cosφ) + bth * (cosθ * cosφ) - bph * sinφ,
+        br * (sinθ * sinφ) + bth * (cosθ * sinφ) + bph * cosφ,
+        br * cosθ - bth * sinθ
+    )
 end
 
 function _eval_sh_simd2(field::SphericalHarmonicField{Float64}, r)
