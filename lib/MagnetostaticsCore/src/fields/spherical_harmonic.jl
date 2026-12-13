@@ -72,6 +72,7 @@ end
         (_, ok) = @atomicreplace _SCHMIDT_CACHE.table old => new_tab
         ok && return new_tab
     end
+    return
 end
 
 const _Vec2 = NTuple{2, VecElement{Float64}}
@@ -94,12 +95,12 @@ end
 end
 
 let ir = "declare <2 x double> @llvm.fmuladd.v2f64(" *
-         "<2 x double>, <2 x double>, <2 x double>)\n" *
-         "define <2 x double> @entry(" *
-         "<2 x double> %0, <2 x double> %1, <2 x double> %2) alwaysinline {\n" *
-         "  %4 = call <2 x double> @llvm.fmuladd.v2f64(" *
-         "<2 x double> %0, <2 x double> %1, <2 x double> %2)\n" *
-         "  ret <2 x double> %4\n}"
+        "<2 x double>, <2 x double>, <2 x double>)\n" *
+        "define <2 x double> @entry(" *
+        "<2 x double> %0, <2 x double> %1, <2 x double> %2) alwaysinline {\n" *
+        "  %4 = call <2 x double> @llvm.fmuladd.v2f64(" *
+        "<2 x double> %0, <2 x double> %1, <2 x double> %2)\n" *
+        "  ret <2 x double> %4\n}"
     @eval @inline function _vfma(x::_Vec2, y::_Vec2, z::_Vec2)
         return Base.llvmcall(($ir, "entry"), _Vec2, Tuple{_Vec2, _Vec2, _Vec2}, x, y, z)
     end
