@@ -13,5 +13,5 @@ Provides:
   `translate_field`, `rotate_field`)
 - Analytical primitives supporting both SI (`μ₀ / 4π`) and normalized code units (`k`):
   `UniformField`, `Dipole`, `LineDipole2D`, `InfiniteWire`, `WireSegment`,
-  `CurrentLoop`, `CurrentLoopAnalytic`, `ToroidalField`, and
-  zero-allocation `SphericalHarmonicField` (with optional radial clamping `clamp_r`).
+  `CurrentLoop`, `CurrentLoopAnalytic`, `ToroidalField`, and zero-allocation
+  `SphericalHarmonicField`.
