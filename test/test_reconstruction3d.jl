@@ -61,7 +61,9 @@ struct InvalidReference <: AbstractMagneticField end
     @test norm(current_density(reconstructed, zeros(3))) < 1.0e-6
     @test reconstructed(0.1, 0.2, 0.3) ≈ true_field(zeros(3))
     output = zeros(3)
-    @test reconstructed(output, zeros(3)) ≈ true_field(zeros(3))
+    output .= reconstructed(zeros(3))
+    @test output ≈ true_field(zeros(3))
+    @test reconstructed(zeros(3), 1.0) ≈ true_field(zeros(3))
     @test reconstructed.diagnostics.weighted_rms < 1.0e-10
     reference_fit = reconstruct_field_3d(
         positions, samples(true_field, positions);

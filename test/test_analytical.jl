@@ -350,8 +350,9 @@
         @test mirror(r) ≈ getB_mirror(r, 1.0, 1.0, 1.0)
         @test mirror(1.0, 2.0, 3.0) ≈ mirror(r)
         dr = zeros(3)
-        mirror(dr, r)
+        dr .= mirror(r)
         @test dr ≈ mirror(r)
+        @test_throws ArgumentError mirror(dr, r)
 
         # MagneticBottle struct check
         bottle = MagneticBottle(1.0, 1.0, 0.5, 1.0, 2.0)

@@ -27,10 +27,11 @@ using LinearAlgebra
         # Bphi is in -y direction
         @test B_2au[2] < 0.0
 
-        # In-place call
+        # Copy into preallocated vector and evaluate with time argument
         dr = zeros(3)
-        spiral(dr, r_2au)
+        dr .= spiral(r_2au)
         @test dr ≈ B_2au
+        @test spiral(r_2au, 1.0) ≈ B_2au
     end
 
     @testset "GuideFieldHarrisSheet" begin

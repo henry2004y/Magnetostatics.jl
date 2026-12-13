@@ -11,7 +11,7 @@ using PrecompileTools
 using MagnetostaticsCore
 import MagnetostaticsCore:
     μ₀, μ0_4π, _pos_eltype, _promote_float, _ellipke, _cel,
-    _current_loop_unchecked, current_density, vector_potential,
+    _current_loop_unchecked, at, current_density, vector_potential,
     field_and_potential, evaluate!, poloidal_flux
 
 include("boundaries.jl")

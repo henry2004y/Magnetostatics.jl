@@ -18,7 +18,10 @@
             field_and_potential(ws, r)
             field_and_potential(tf, r)
             evaluate!(sh_ws, sh, r)
+            u(r, 0.0)
             (u + d)(r)
+            (u + d)(r, 0.0)
+            at(u + d, 0.0)
         end
     end
 end

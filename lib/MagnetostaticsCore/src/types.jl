@@ -2,18 +2,44 @@
     AbstractMagneticField
 
 Abstract supertype for all magnetic field representations.
+
+# Call Contract
+- `field(r)`: evaluate Cartesian **B** at 3D Cartesian position `r` in the field's own
+  coordinate system and units (SI meters/teslas by default, normalized code units when `k`
+  is set, or model-native units for external packages).
+- `field(x, y, z)`: scalar convenience form forwarding to `field(SVector(x, y, z))`.
+- `field(r, t)`: evaluate at position `r` and time `t`. Static fields ignore `t`;
+  time-dependent subtypes override this method (and optionally accept keyword arguments).
+- `MagnetostaticsCore.at(field, t, args...)`: bind time `t` (and optional trailing context
+  `args...`) and return an `AbstractMagneticField` callable as `bound(r)`.
+- Broadcasting treats `field` as a scalar (`Base.broadcastable(field) = Ref(field)`),
+  enabling `field.(rs)` and `field.(rs, ts)`. To fill a buffer, use `dr .= field(r)`.
 """
 abstract type AbstractMagneticField end
 
 @inline (field::AbstractMagneticField)(x, y, z) = field(SVector(x, y, z))
 
-@inline function (field::AbstractMagneticField)(dr::AbstractVector, r)
-    B = field(r)
-    dr[1] = B[1]
-    dr[2] = B[2]
-    dr[3] = B[3]
-    return dr
+@inline function (field::AbstractMagneticField)(r, t)
+    if r isa AbstractVector && (t isa AbstractVector || t isa Tuple)
+        throw(
+            ArgumentError(
+                "in-place `field(dr, r)` was removed; use `dr .= field(r)`"
+            )
+        )
+    end
+    return field(r)
 end
+
+"""
+    at(field::AbstractMagneticField, t, args...) -> AbstractMagneticField
+
+Return `field` with time bound to `t` (and optional trailing context `args...`, such as
+a coordinate frame), callable as `bound(r)` with time-only state precomputed. Static
+fields return themselves unchanged.
+"""
+@inline at(field::AbstractMagneticField, t, args...) = field
+
+Base.broadcastable(field::AbstractMagneticField) = Ref(field)
 
 """
     AbstractCurrentSource

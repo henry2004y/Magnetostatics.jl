@@ -24,6 +24,19 @@ function _zero_alloc_eval(field, r)
     return @allocated field(r)
 end
 
+function _zero_alloc_eval2(field, r, t)
+    field(r, t)
+    return @allocated field(r, t)
+end
+
+struct _TimeDependentUniform{T <: AbstractFloat} <: AbstractMagneticField
+    rate::SVector{3, T}
+end
+
+@inline (f::_TimeDependentUniform)(r) = f.rate
+@inline (f::_TimeDependentUniform)(r, t) = t * f.rate
+Magnetostatics.at(f::_TimeDependentUniform, t) = UniformField(t * f.rate)
+
 function _zero_alloc_j(field, r)
     current_density(field, r)
     return @allocated current_density(field, r)
@@ -44,6 +57,7 @@ end
             vector_potential(d1, r) + 2.0 * vector_potential(u1, r) -
             0.5 * vector_potential(h1, r)
         @test _zero_alloc_eval(f, r) == 0
+        @test _zero_alloc_eval2(f, r, 1.0) == 0
         @test _zero_alloc_j(f, r) == 0
         @test NullField() + d1 === d1
         @test d1 + NullField() === d1
@@ -224,6 +238,38 @@ end
         err_l = norm(gf_l(p_test) - f_smooth(p_test))
         @test err_c < 0.05 * err_l
         @test _zero_alloc_eval(gf_c, p_test) == 0
+    end
+end
+
+@testset "Time-dependent composition and Magnetostatics diagnostics" begin
+    let td = _TimeDependentUniform(SA[0.0, 0.0, 1.0]),
+            dip = Dipole(SA[0.0, 0.0, 1.0e7]),
+            t = 2.0e-6,
+            r = SVector(0.8, -0.3, 0.25),
+            combined = td + dip,
+            bound = Magnetostatics.at(combined, t),
+            ref = UniformField(SA[0.0, 0.0, 2.0e-6]) + dip
+        @test combined(r, t) ≈ ref(r)
+        @test bound(r) ≈ ref(r)
+        @test field_jacobian(bound, r) ≈ field_jacobian(ref, r)
+        @test grad_b(bound, r) ≈ grad_b(ref, r)
+        @test magnetic_curvature(bound, r) ≈ magnetic_curvature(ref, r)
+        @test drift_velocities(bound, r).v_drift ≈ drift_velocities(ref, r).v_drift
+        r_eq = SVector(1.0, 0.0, 0.0)
+        r_throat = SVector(0.5, 0.0, 0.0)
+        @test mirror_ratio(bound, r_eq, r_throat) ≈ mirror_ratio(ref, r_eq, r_throat)
+        @test loss_cone_angle(bound, r_eq, r_throat) ≈
+            loss_cone_angle(ref, r_eq, r_throat)
+
+        ah = AntiHelmholtzCoil(1.0, 10.0)
+        null_res = locate_magnetic_null(
+            Magnetostatics.at(td + ah, 0.0), SA[0.08, -0.05, 0.06]
+        )
+        @test null_res.status === :converged
+        @test norm(null_res.point) < 1.0e-10
+
+        pts = [SA[1.0, 0.0, 0.0], SA[0.0, 1.0, 0.0]]
+        @test b_unit.(dip, pts) ≈ [b_unit(dip, p) for p in pts] rtol = 1.0e-14
     end
 end
 

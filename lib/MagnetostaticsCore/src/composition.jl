@@ -2,7 +2,9 @@
     CompositeField{Fs <: Tuple} <: AbstractMagneticField
 
 Superposition of multiple `AbstractMagneticField` models evaluated by summing their
-contributions at each query position. Prefer constructing via `+` and `-`.
+contributions at each query position without unit or coordinate-frame conversion.
+Forwards `(r, t; kw...)` and `at(field, t, args...; kw...)` to each constituent field.
+Prefer constructing via `+` and `-`.
 """
 struct CompositeField{Fs <: Tuple} <: AbstractMagneticField
     fields::Fs
@@ -23,6 +25,32 @@ CompositeField(fields::AbstractMagneticField...) = CompositeField(fields)
 end
 
 @inline (field::CompositeField)(r) = _eval_composite_field(field.fields, r)
+
+@inline function _eval_composite_field(fields::Tuple{F}, r, t, kw) where {F}
+    return isempty(kw) ? fields[1](r, t) : fields[1](r, t; kw...)
+end
+@inline function _eval_composite_field(fields::Tuple, r, t, kw)
+    first_val = isempty(kw) ? fields[1](r, t) : fields[1](r, t; kw...)
+    return first_val + _eval_composite_field(Base.tail(fields), r, t, kw)
+end
+
+@inline function (field::CompositeField)(r, t; kw...)
+    return _eval_composite_field(field.fields, r, t, kw)
+end
+
+@inline function _at_composite(fields::Tuple{F}, t, args, kw) where {F}
+    f_at = isempty(kw) ? at(fields[1], t, args...) : at(fields[1], t, args...; kw...)
+    return (f_at,)
+end
+@inline function _at_composite(fields::Tuple, t, args, kw)
+    f_at = isempty(kw) ? at(fields[1], t, args...) : at(fields[1], t, args...; kw...)
+    return (f_at, _at_composite(Base.tail(fields), t, args, kw)...)
+end
+
+@inline function at(field::CompositeField, t, args...; kw...)
+    bound = _at_composite(field.fields, t, args, kw)
+    return bound === field.fields ? field : CompositeField(bound)
+end
 
 @inline _eval_composite_j(fields::Tuple{F}, r) where {F} = current_density(fields[1], r)
 @inline function _eval_composite_j(fields::Tuple, r)
@@ -93,6 +121,14 @@ struct ScaledField{T <: Real, F <: AbstractMagneticField} <: AbstractMagneticFie
 end
 
 @inline (f::ScaledField)(r) = f.scale * f.field(r)
+@inline function (f::ScaledField)(r, t; kw...)
+    B = isempty(kw) ? f.field(r, t) : f.field(r, t; kw...)
+    return f.scale * B
+end
+@inline function at(f::ScaledField, t, args...; kw...)
+    f_at = isempty(kw) ? at(f.field, t, args...) : at(f.field, t, args...; kw...)
+    return f_at === f.field ? f : ScaledField(f.scale, f_at)
+end
 @inline current_density(f::ScaledField, r) = f.scale * current_density(f.field, r)
 @inline vector_potential(f::ScaledField, r) = f.scale * vector_potential(f.field, r)
 @inline function field_and_potential(f::ScaledField, r)
@@ -136,6 +172,18 @@ struct TransformedField{T <: Real, F <: AbstractMagneticField} <: AbstractMagnet
             throw(ArgumentError("rotation matrix must be proper (det ≈ +1)"))
         return new{T, F}(field, orig, R)
     end
+
+    function TransformedField{T, F}(
+            field::F, origin::SVector{3, T}, rotation::SMatrix{3, 3, T, 9}, ::Val{false}
+        ) where {T <: Real, F <: AbstractMagneticField}
+        return new{T, F}(field, origin, rotation)
+    end
+end
+
+@inline function _transformed_field_unchecked(
+        field::F, origin::SVector{3, T}, rotation::SMatrix{3, 3, T, 9}
+    ) where {T <: Real, F <: AbstractMagneticField}
+    return TransformedField{T, F}(field, origin, rotation, Val(false))
 end
 
 @inline function _local_point(f::TransformedField{T}, r) where {T}
@@ -149,6 +197,12 @@ end
 end
 
 @inline (f::TransformedField)(r) = f.rotation * f.field(_local_point(f, r))
+@inline (f::TransformedField)(r, t) = f.rotation * f.field(_local_point(f, r), t)
+@inline function at(f::TransformedField, t, args...)
+    f_at = at(f.field, t, args...)
+    f_at === f.field && return f
+    return _transformed_field_unchecked(f_at, f.origin, f.rotation)
+end
 @inline function current_density(f::TransformedField, r)
     return f.rotation * current_density(f.field, _local_point(f, r))
 end

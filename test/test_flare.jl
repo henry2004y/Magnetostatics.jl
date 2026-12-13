@@ -23,10 +23,11 @@ using LinearAlgebra
     # Bx is along R on x-axis, so Bx should be zero
     @test abs(B_mid[1]) < 1.0e-12
 
-    # In-place call
+    # Copy into preallocated vector and evaluate with time argument
     dr = zeros(3)
-    flare(dr, r_mid)
+    dr .= flare(r_mid)
     @test dr ≈ B_mid
+    @test flare(r_mid, 1.0) ≈ B_mid
 
     # Guide field test: on x-axis, phi_hat = (0, 1, 0)
     Bg_val = 0.05 # 500 Gauss

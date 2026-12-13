@@ -23,7 +23,7 @@ MagnetostaticsCore = {path = "lib/MagnetostaticsCore"}
 FFTW = "1.10"
 LinearAlgebra = "1"
 LinearSolve = "5"
-MagnetostaticsCore = "0.1"
+MagnetostaticsCore = "0.2"
 PrecompileTools = "1.2"
 SparseArrays = "1"
 SpecialFunctions = "2.6"
