@@ -1,0 +1,11 @@
+[deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MagnetostaticsCore = "6a17e691-1c35-4b62-bb00-38518b517c03"
+MagnetostaticsGUI = "97e92077-fd96-46a2-98db-f5a3d42fb781"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+MagnetostaticsCore = {path = "../../../lib/MagnetostaticsCore"}
+MagnetostaticsGUI = {path = ".."}

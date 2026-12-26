@@ -1,0 +1,22 @@
+name = "MagnetostaticsGUI"
+uuid = "97e92077-fd96-46a2-98db-f5a3d42fb781"
+version = "0.1.0"
+authors = ["Hongyang Zhou <hyzhou@umich.edu> and contributors"]
+
+[deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MagnetostaticsCore = "6a17e691-1c35-4b62-bb00-38518b517c03"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+
+[sources]
+MagnetostaticsCore = {path = "../../lib/MagnetostaticsCore"}
+
+[compat]
+LinearAlgebra = "1"
+MagnetostaticsCore = "0.3"
+StaticArrays = "1.9"
+Strata = "1.7"
+julia = "1.12"
+
+[apps.magnetostatics-gui]
