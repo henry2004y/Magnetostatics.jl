@@ -9,6 +9,10 @@ include("tokamak_solovev.jl")
 include("current_sheet.jl")
 include("trefoil_knot.jl")
 include("magnetosphere.jl")
+include("biot_savart.jl")
+include("parker_spiral.jl")
+include("taylor_state.jl")
+include("reconstruction_preview.jl")
 
 const DEMO_MODULES = (
     DipoleDemo,
@@ -19,6 +23,10 @@ const DEMO_MODULES = (
     CurrentSheetDemo,
     TrefoilKnotDemo,
     MagnetosphereDemo,
+    BiotSavartDemo,
+    ParkerSpiralDemo,
+    TaylorStateDemo,
+    ReconstructionPreviewDemo,
 )
 
 function build_all_wasm(

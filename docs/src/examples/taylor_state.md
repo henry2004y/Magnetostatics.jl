@@ -13,6 +13,10 @@ This configuration is the foundational model for:
 - **Spheromaks** and relaxed plasma states.
 - **Solar coronal flux ropes**.
 
+## Interactive Demo
+
+<WasmMakieDemo name="taylor_state" />
+
 ## Basic Usage
 
 ```@example taylor

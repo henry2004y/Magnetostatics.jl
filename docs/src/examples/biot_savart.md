@@ -28,6 +28,10 @@ B = solve(solver, wire, r)
 println("B at $r: $B [T]")
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="biot_savart" />
+
 Visualizing the result:
 
 ```@example biotsavart
