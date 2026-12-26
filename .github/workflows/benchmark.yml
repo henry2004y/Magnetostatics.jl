@@ -21,4 +21,3 @@ jobs:
       - uses: MilesCranmer/AirspeedVelocity.jl@action-v1
         with:
           julia-version: '1'
-          job-summary: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
