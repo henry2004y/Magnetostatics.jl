@@ -7,6 +7,10 @@ The total magnetic field is represented as the linear superposition of four dist
 \mathbf{B}_{\text{total}} = \mathbf{B}_{\text{int}} + \mathbf{B}_{\text{mp}} + \mathbf{B}_{\text{tail}} + \mathbf{B}_{\text{IMF}}
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="magnetosphere" />
+
 ## 1. The Internal Field: The Planetary Dipole
 
 Earth's intrinsic magnetic field is primarily dipolar. We use the `Dipole` model from `Magnetostatics.jl` with Earth's magnetic moment. In normalized units (Earth radii ``R_E``), the field at the magnetic equator on the surface is approximately 31,000 nT.

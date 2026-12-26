@@ -2,6 +2,10 @@
 
 Various current sheet models used in space physics and plasma physics.
 
+## Interactive Demo
+
+<WasmMakieDemo name="current_sheet" />
+
 ## [Harris Sheet](@id harris_sheet_example)
 
 A current sheet model often used in space physics, described by the exact field:

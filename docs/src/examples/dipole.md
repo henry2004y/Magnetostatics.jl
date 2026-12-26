@@ -20,6 +20,10 @@ B = dipole(r)
 println("B at $r: $B [T]")
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="dipole" />
+
 Visualizing the field in the xz-plane:
 
 ```@example dipole

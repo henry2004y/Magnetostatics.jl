@@ -1,6 +1,17 @@
 using Documenter, DocumenterVitepress
 using Magnetostatics
 
+const DOCTEST_ONLY = "doctest" in ARGS
+const FORCE_REBUILD = get(ENV, "DOCS_FORCE_REBUILD", "false") == "true"
+
+if !DOCTEST_ONLY
+    include(joinpath(@__DIR__, "wasm", "build_all.jl"))
+    WasmDemos.build_all_wasm(
+        joinpath(@__DIR__, "src", "wasm_dist");
+        force = FORCE_REBUILD,
+    )
+end
+
 makedocs(;
     sitename = "Magnetostatics.jl",
     modules = [Magnetostatics, Magnetostatics.MagnetostaticsCore],

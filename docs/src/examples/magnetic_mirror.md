@@ -18,6 +18,10 @@ B = getB_mirror(0.0, 0.0, 0.0, distance, a, I)
 println("B at center: $B [T]")
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="magnetic_mirror" />
+
 Visualizing the field in the xz-plane:
 
 ```@example mirror

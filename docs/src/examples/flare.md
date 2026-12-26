@@ -46,6 +46,10 @@ The magnetic topology in the poloidal plane is characterized by the poloidal flu
 ```
 where contours of $\psi$ represent poloidal magnetic field lines.
 
+## Interactive Demo
+
+<WasmMakieDemo name="flare" />
+
 ## Basic Setup
 
 ```@example flare
