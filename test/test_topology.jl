@@ -256,6 +256,71 @@ end
     end
 end
 
+@testset "LAPACK-free Small-Matrix SVD" begin
+    let mats2 = (
+            @SMatrix([3.0 1.0; -2.0 4.0]),
+            @SMatrix([1.0 2.0; 2.0 4.0]),
+            @SMatrix([1.0 0.0; 0.0 1.0e-12]),
+            @SMatrix([0.0 0.0; 0.0 0.0]),
+            @SMatrix([1.0e-150 2.0e-150; -3.0e-150 4.0e-150]),
+            @SMatrix([1.0e150 -2.0e150; 3.0e150 4.0e150]),
+        )
+        for M in mats2
+            got = Magnetostatics._svdvals_2x2(M)
+            ref = svdvals(Matrix(M))
+            @test isapprox(
+                got, ref; rtol = 1.0e-12, atol = 1.0e-14 * max(1.0, maximum(ref))
+            )
+        end
+        @test all(isnan, Magnetostatics._svdvals_2x2(@SMatrix [NaN 0.0; 0.0 1.0]))
+        s2_alloc(M) = (
+            Magnetostatics._svdvals_2x2(M); @allocated Magnetostatics._svdvals_2x2(M)
+        )
+        @test s2_alloc(mats2[1]) == 0
+    end
+
+    let mats3 = (
+            @SMatrix([-1.0 -2.0 0.5; 2.0 -1.0 0.3; 0.1 -0.2 2.0]),
+            @SMatrix([0.0 1.0 0.0; 1.0 0.0 0.0; 0.0 0.0 0.0]),
+            @SMatrix([1.0 2.0 3.0; 2.0 4.0 6.0; -1.0 -2.0 -3.0]),
+            @SMatrix([1.0 0.0 0.0; 0.0 0.5 0.0; 0.0 0.0 1.0e-12]),
+            @SMatrix([0.0 0.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0]),
+            @SMatrix([1.0e-150 0.0 2.0e-150; 0.0 -3.0e-150 0.0; 1.0e-150 0.0 4.0e-150]),
+            @SMatrix([1.0e150 0.0 -2.0e150; 0.0 3.0e150 0.0; 1.0e150 0.0 4.0e150]),
+        )
+        for M in mats3
+            got = Magnetostatics._svdvals_3x3(M)
+            ref = svdvals(Matrix(M))
+            @test isapprox(
+                got, ref; rtol = 1.0e-12, atol = 1.0e-14 * max(1.0, maximum(ref))
+            )
+        end
+        @test all(
+            isnan,
+            Magnetostatics._svdvals_3x3(
+                @SMatrix [NaN 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+            )
+        )
+        s3_alloc(M) = (
+            Magnetostatics._svdvals_3x3(M); @allocated Magnetostatics._svdvals_3x3(M)
+        )
+        @test s3_alloc(mats3[1]) == 0
+
+        f = SA[0.3, -0.4, 0.5]
+        for J in (mats3[2], mats3[3])
+            sv = Magnetostatics._svdvals_3x3(J)
+            got = Magnetostatics._newton_step_3d(J, sv, f)
+            ref = -(pinv(Matrix(J); rtol = 1.0e-8) * Vector(f))
+            @test got ≈ ref atol = 1.0e-12
+            step_alloc(M, s, v) = (
+                Magnetostatics._newton_step_3d(M, s, v);
+                @allocated Magnetostatics._newton_step_3d(M, s, v)
+            )
+            @test step_alloc(J, sv, f) == 0
+        end
+    end
+end
+
 @testset "3D Field Covariance Completeness" begin
     let box = (-0.5, 0.5, -0.5, 0.5, -0.5, 0.5),
             probes = reduce(

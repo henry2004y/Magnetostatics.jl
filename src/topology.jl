@@ -86,6 +86,72 @@ end
     return SVector{3, ComplexF64}(e1, e2, e3)
 end
 
+@inline function _svdvals_2x2(M::SMatrix{2, 2, Float64, 4})
+    all(isfinite, M) || return SVector{2, Float64}(NaN, NaN)
+    scale = max(abs(M[1, 1]), abs(M[2, 1]), abs(M[1, 2]), abs(M[2, 2]))
+    scale == 0.0 && return SVector{2, Float64}(0.0, 0.0)
+    inv_s = inv(scale)
+    a = M[1, 1] * inv_s
+    b = M[1, 2] * inv_s
+    c = M[2, 1] * inv_s
+    d = M[2, 2] * inv_s
+    e = 0.5 * (a + d)
+    f = 0.5 * (a - d)
+    g = 0.5 * (b + c)
+    h = 0.5 * (b - c)
+    q = hypot(e, h)
+    r = hypot(f, g)
+    s1 = q + r
+    s2 = s1 > 0.0 ? min(s1, abs(a * d - b * c) / s1) : 0.0
+    return SVector{2, Float64}(scale * s1, scale * s2)
+end
+
+@inline function _jacobi_pair(
+        wp::SVector{3, Float64}, wq::SVector{3, Float64},
+        vp::SVector{3, Float64}, vq::SVector{3, Float64},
+    )
+    a = dot(wp, wp)
+    b = dot(wq, wq)
+    g = dot(wp, wq)
+    (a == 0.0 || b == 0.0 || abs(g) <= 1.0e-15 * sqrt(a * b)) &&
+        return wp, wq, vp, vq, true
+    tau = (b - a) / (2.0 * g)
+    t = copysign(inv(abs(tau) + hypot(1.0, tau)), tau)
+    c = inv(hypot(1.0, t))
+    s = t * c
+    return c * wp - s * wq, s * wp + c * wq, c * vp - s * vq, s * vp + c * vq, false
+end
+
+@inline function _jacobi_svd_3x3(A::SMatrix{3, 3, Float64, 9})
+    w1 = SVector{3, Float64}(A[1, 1], A[2, 1], A[3, 1])
+    w2 = SVector{3, Float64}(A[1, 2], A[2, 2], A[3, 2])
+    w3 = SVector{3, Float64}(A[1, 3], A[2, 3], A[3, 3])
+    v1 = SVector{3, Float64}(1.0, 0.0, 0.0)
+    v2 = SVector{3, Float64}(0.0, 1.0, 0.0)
+    v3 = SVector{3, Float64}(0.0, 0.0, 1.0)
+    for _ in 1:15
+        w1, w2, v1, v2, c12 = _jacobi_pair(w1, w2, v1, v2)
+        w1, w3, v1, v3, c13 = _jacobi_pair(w1, w3, v1, v3)
+        w2, w3, v2, v3, c23 = _jacobi_pair(w2, w3, v2, v3)
+        c12 && c13 && c23 && break
+    end
+    return w1, w2, w3, v1, v2, v3
+end
+
+@inline function _svdvals_3x3(M::SMatrix{3, 3, Float64, 9})
+    all(isfinite, M) || return SVector{3, Float64}(NaN, NaN, NaN)
+    scale = maximum(abs, M)
+    scale == 0.0 && return SVector{3, Float64}(0.0, 0.0, 0.0)
+    w1, w2, w3, _, _, _ = _jacobi_svd_3x3(M * inv(scale))
+    s1 = norm(w1)
+    s2 = norm(w2)
+    s3 = norm(w3)
+    s1 < s2 && ((s1, s2) = (s2, s1))
+    s2 < s3 && ((s2, s3) = (s3, s2))
+    s1 < s2 && ((s1, s2) = (s2, s1))
+    return SVector{3, Float64}(scale * s1, scale * s2, scale * s3)
+end
+
 @inline function _classify_null_3d(
         M::SMatrix{3, 3, Float64, 9}, sv::SVector{3, Float64},
         vals::SVector{3, ComplexF64}, tol::Float64
@@ -127,7 +193,7 @@ function classify_magnetic_null(J::AbstractMatrix; tol::Real = 1.0e-6)
     isfinite(tol) && tol >= 0 || throw(ArgumentError("tol must be finite and nonnegative"))
     M = SMatrix{3, 3, Float64, 9}(J)
     all(isfinite, M) || return :degenerate
-    return _classify_null_3d(M, svdvals(M), _eigvals_3x3(M), Float64(tol))
+    return _classify_null_3d(M, _svdvals_3x3(M), _eigvals_3x3(M), Float64(tol))
 end
 
 @inline function _in_bounds_3d(p::SVector{3, Float64}, bounds)
@@ -154,14 +220,18 @@ end
         J::SMatrix{3, 3, Float64, 9}, sv::SVector{3, Float64}, f::SVector{3, Float64}
     )
     sv[3] > 1.0e-10 * sv[1] && return -(J \ f)
-    F = svd(J)
-    cutoff = 1.0e-8 * F.S[1]
-    s_inv = SVector{3, Float64}(
-        F.S[1] > cutoff ? inv(F.S[1]) : 0.0,
-        F.S[2] > cutoff ? inv(F.S[2]) : 0.0,
-        F.S[3] > cutoff ? inv(F.S[3]) : 0.0,
-    )
-    return -(F.V * (s_inv .* (F.U' * f)))
+    inv_s1 = inv(sv[1])
+    w1, w2, w3, v1, v2, v3 = _jacobi_svd_3x3(J * inv_s1)
+    g = f * inv_s1
+    c2 = 1.0e-16
+    step = zero(SVector{3, Float64})
+    d1 = dot(w1, w1)
+    d1 > c2 && (step -= (dot(w1, g) / d1) * v1)
+    d2 = dot(w2, w2)
+    d2 > c2 && (step -= (dot(w2, g) / d2) * v2)
+    d3 = dot(w3, w3)
+    d3 > c2 && (step -= (dot(w3, g) / d3) * v3)
+    return step
 end
 
 @inline function _try_eval_3d(field::F, cand::SVector{3, Float64}) where {F}
@@ -212,7 +282,7 @@ function locate_magnetic_null(
     for _ in 1:maxiters
         J = field_jacobian(field, x; h = h_f)
         all(isfinite, J) || return _degen_null_result(x, res, J)
-        sv = svdvals(J)
+        sv = _svdvals_3x3(J)
         sv[1] <= 1.0e-14 && return _degen_null_result(x, res, J)
         step_vec = _newton_step_3d(J, sv, f)
         x_scale = max(1.0, norm(x))
@@ -248,7 +318,7 @@ function locate_magnetic_null(
 
     J_end = field_jacobian(field, x; h = h_f)
     all(isfinite, J_end) || return _degen_null_result(x, res, J_end)
-    sv_end = svdvals(J_end)
+    sv_end = _svdvals_3x3(J_end)
     sv_end[1] <= 1.0e-14 && return _degen_null_result(x, res, J_end)
     dx_end = _newton_step_3d(J_end, sv_end, f)
     eigs_end = _eigvals_3x3(J_end)
@@ -356,7 +426,7 @@ function locate_poloidal_critical_point(
                 status = :degenerate, kind = :degenerate, jacobian = J2,
             )
         end
-        sv = svdvals(J2)
+        sv = _svdvals_2x2(J2)
         if sv[2] <= 1.0e-12 * max(sv[1], 1.0e-15)
             return (;
                 R, Z, point = SVector(R * cphi, R * sphi, Z), residual = res,
@@ -401,7 +471,7 @@ function locate_poloidal_critical_point(
             status = :degenerate, kind = :degenerate, jacobian = J_end,
         )
     end
-    sv_end = svdvals(J_end)
+    sv_end = _svdvals_2x2(J_end)
     if sv_end[2] <= 1.0e-12 * max(sv_end[1], 1.0e-15)
         return (;
             R, Z, point = SVector(R * cphi, R * sphi, Z), residual = res,

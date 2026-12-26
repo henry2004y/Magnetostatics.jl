@@ -66,6 +66,19 @@ import Magnetostatics: besselj0, besselj1
         r_rev = 2.4048255577 / alpha
         B_rev = taylor(SVector(r_rev, 0.0, 0.0))
         @test abs(B_rev[3]) < 1.0e-6
+
+        # Float32 parity and zero-allocation evaluation via Bessels.jl
+        taylor32 = TaylorState(1.0f0, 2.0f0; center = SA[0.0f0, 0.0f0])
+        r32 = SVector(0.5f0, 0.25f0, 0.0f0)
+        B32 = taylor32(r32)
+        @test eltype(B32) === Float32
+        ar32 = 2.0f0 * hypot(r32[1], r32[2])
+        b_over_r32 = 1.0f0 * besselj1(ar32) / hypot(r32[1], r32[2])
+        B32_ref = SVector(-b_over_r32 * r32[2], b_over_r32 * r32[1], besselj0(ar32))
+        @test B32 ≈ B32_ref rtol = 1.0e-6
+        alloc_ts(f, r) = (f(r); @allocated f(r))
+        @test alloc_ts(taylor, r_pt) == 0
+        @test alloc_ts(taylor32, r32) == 0
     end
 
     @testset "ScrewPinch" begin
