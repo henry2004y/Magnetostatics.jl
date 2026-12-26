@@ -4,7 +4,7 @@ const THEME_STARSHIP = Int32(3)
 const THEME_HIGH_CONTRAST = Int32(4)
 const THEME_PRESET_NAMES = String["Dark", "Light", "Starship", "High Contrast"]
 const DENSITY_NAMES = String["Compact", "Standard", "Comfortable"]
-const SIDEBAR_TABS = String["Sources", "Presets", "Custom", "Diag", "Export"]
+const SIDEBAR_TABS = String["Sources", "Presets", "Custom", "Diag", "Solvers", "Export"]
 const EXPORT_RES_NAMES = String["25³ (~0.4 MB)", "41³ (~1.7 MB)", "65³ (~6.6 MB)"]
 const EXPORT_RES_DIMS = (25, 41, 65)
 
@@ -117,6 +117,7 @@ mutable struct AppState
     source_labels::Vector{String}
     null_summary_str::String
     status_msg::String
+    worker::WorkerBridgeState
     dirty::Bool
     slice_dirty::Bool
 end
@@ -162,6 +163,7 @@ function AppState(;
         String[],
         "Nulls: none",
         "Ready",
+        WorkerBridgeState(),
         true,
         true,
     )
@@ -422,6 +424,56 @@ function _render_diag_tab!(ui::UIContext, app::AppState)::Nothing
     return nothing
 end
 
+function _render_solvers_tab!(ui::UIContext, app::AppState)::Nothing
+    ws = app.worker
+    btn_lbl = ws.connected ? "Stop Worker" : "Start Stock-Julia Worker"
+    if ui_button!(ui, widget_id("ms_wrk_conn"), btn_lbl;
+            variant = ws.connected ? VARIANT_SECONDARY : VARIANT_PRIMARY)
+        if ws.connected
+            worker_stop!(ws)
+        else
+            worker_start!(ws)
+        end
+    end
+    ws.task_id = ui_dropdown!(
+        ui, widget_id("ms_wrk_task"), ws.task_id, WORKER_TASK_NAMES; height = 28.0f0,
+    )
+    ws.view_mode = ui_dropdown!(
+        ui, widget_id("ms_wrk_view"), ws.view_mode, WORKER_VIEW_NAMES; height = 28.0f0,
+    )
+    ng = ui_slider!(ui, widget_id("ms_wrk_n"), "Grid / Patches", Float32(ws.grid_n),
+        6.0f0, 24.0f0; is_int = true)
+    ws.grid_n = round(Int32, ng)
+    ws.reg_log10 = ui_slider!(
+        ui, widget_id("ms_wrk_reg"), "log10(Reg λ)", ws.reg_log10, -10.0f0, -1.0f0,
+    )
+    ws.noise_pct = ui_slider!(
+        ui, widget_id("ms_wrk_noise"), "Noise [%]", ws.noise_pct, 0.0f0, 10.0f0,
+    )
+    ws.length_scale = ui_slider!(
+        ui, widget_id("ms_wrk_ls"), "Length Scale", ws.length_scale, 0.2f0, 2.0f0,
+    )
+    if ws.connected && ui_button!(ui, widget_id("ms_wrk_run"), "Run Worker Solve")
+        ok = worker_send_solve!(ws)
+        app.status_msg = ok ? ws.status_str : "Worker command ring full"
+    end
+    ui_label!(ui, "Status: " * ws.status_str)
+    if ws.has_result
+        for r in 1:WORKER_TABLE_ROWS
+            k = ws.table_cells[r, 1]
+            v = ws.table_cells[r, 2]
+            u = ws.table_cells[r, 3]
+            if !isempty(k)
+                ui_label!(ui, k * ": " * v * (isempty(u) ? "" : " " * u))
+            end
+        end
+    end
+    if !isempty(ws.last_log)
+        ui_label!(ui, ws.last_log)
+    end
+    return nothing
+end
+
 function _render_export_tab!(ui::UIContext, app::AppState)::Nothing
     app.export_res_idx = ui_dropdown!(
         ui, widget_id("ms_exp_res"), app.export_res_idx, EXPORT_RES_NAMES; height = 28.0f0,
@@ -477,6 +529,8 @@ function render_app!(
         update_heatmap!(app.slice_hm, app.slice.values)
         app.slice_dirty = false
     end
+    worker_poll!(app.worker)
+    show_worker_res = app.sidebar_tab == Int32(5) && app.worker.has_result
 
     _apply_theme_and_density!(ui, app)
     m = density_metrics(ui)
@@ -529,6 +583,7 @@ function render_app!(
 
     viewport_id = widget_id("ms_viewport3d")
     hm_id = widget_id("ms_slice_hm")
+    wrk_tex_id = widget_id("ms_worker_tex")
 
     begin_split!(
         ui, widget_id("ms_main_split");
@@ -548,6 +603,8 @@ function render_app!(
         _render_custom_tab!(ui, app)
     elseif app.sidebar_tab == Int32(4)
         _render_diag_tab!(ui, app)
+    elseif app.sidebar_tab == Int32(5)
+        _render_solvers_tab!(ui, app)
     else
         _render_export_tab!(ui, app)
     end
@@ -570,15 +627,29 @@ function render_app!(
         )
         ui_canvas!(ui, viewport_id; width = 360.0f0, height = 300.0f0, weight = 1.0f0)
         split_second!(ui)
-        stitle = SLICE_PLANE_NAMES[Int(app.slice_plane)] * "  " *
-            SLICE_QTY_NAMES[Int(app.slice_qty)]
-        begin_panel!(ui, stitle; padding = Edges(6.0f0), gap = 4.0f0, weight = 1.0f0)
-        ui_heatmap!(
-            ui, hm_id, app.slice_hm, app.slice.values;
-            title = "", show_colorbar = true, width = 220.0f0, height = 220.0f0,
-            weight = 1.0f0,
-        )
-        end_container!(ui)
+        if show_worker_res
+            res_task = _safe_worker_task_id(app.worker.scalars[WSCAL_TASK])
+            res_view = _safe_worker_view_id(app.worker.scalars[WSCAL_VIEW_MODE])
+            wtitle = worker_task_name(res_task) * "  " * worker_view_name(res_view)
+            fmin_s = isfinite(app.worker.field_min) ?
+                string(round(app.worker.field_min; sigdigits = 3)) : "NaN"
+            fmax_s = isfinite(app.worker.field_max) ?
+                string(round(app.worker.field_max; sigdigits = 3)) : "NaN"
+            begin_panel!(ui, wtitle; padding = Edges(6.0f0), gap = 4.0f0, weight = 1.0f0)
+            ui_canvas!(ui, wrk_tex_id; width = 220.0f0, height = 220.0f0, weight = 1.0f0)
+            ui_label!(ui, "Range [" * fmin_s * ", " * fmax_s * "] T")
+            end_container!(ui)
+        else
+            stitle = SLICE_PLANE_NAMES[Int(app.slice_plane)] * "  " *
+                SLICE_QTY_NAMES[Int(app.slice_qty)]
+            begin_panel!(ui, stitle; padding = Edges(6.0f0), gap = 4.0f0, weight = 1.0f0)
+            ui_heatmap!(
+                ui, hm_id, app.slice_hm, app.slice.values;
+                title = "", show_colorbar = true, width = 220.0f0, height = 220.0f0,
+                weight = 1.0f0,
+            )
+            end_container!(ui)
+        end
         end_split!(ui)
     else
         ui_canvas!(ui, viewport_id; width = 480.0f0, height = 320.0f0, weight = 1.0f0)
@@ -586,14 +657,26 @@ function render_app!(
 
     if app.show_metrics
         split_second!(ui)
-        begin_panel!(ui, "1D Cut & Topology"; padding = Edges(6.0f0), gap = 4.0f0,
-            weight = 1.0f0)
-        ui_label!(ui, app.metrics.summary_str * "   |   " * app.null_summary_str)
-        ui_plot!(
-            ui, widget_id("ms_cut_plot"), app.plot_state, app.series_views,
-            app.plot_config; height = 160.0f0, weight = 1.0f0,
-        )
-        end_container!(ui)
+        if show_worker_res
+            begin_panel!(ui, "Worker Diagnostics"; padding = Edges(6.0f0), gap = 4.0f0,
+                weight = 1.0f0)
+            ui_label!(ui, app.worker.status_str)
+            ui_plot!(
+                ui, widget_id("ms_wrk_plot"), app.worker.plot_state,
+                app.worker.series_views, app.worker.plot_config;
+                height = 160.0f0, weight = 1.0f0,
+            )
+            end_container!(ui)
+        else
+            begin_panel!(ui, "1D Cut & Topology"; padding = Edges(6.0f0), gap = 4.0f0,
+                weight = 1.0f0)
+            ui_label!(ui, app.metrics.summary_str * "   |   " * app.null_summary_str)
+            ui_plot!(
+                ui, widget_id("ms_cut_plot"), app.plot_state, app.series_views,
+                app.plot_config; height = 160.0f0, weight = 1.0f0,
+            )
+            end_container!(ui)
+        end
         end_split!(ui)
     end
 
@@ -602,7 +685,16 @@ function render_app!(
 
     end_base!(ui, list)
 
-    if app.show_slice &&
+    if app.show_slice && show_worker_res
+        wtex = worker_texture(app.worker)
+        if wtex !== nothing
+            wr, _ = begin_canvas!(ui, list, wrk_tex_id)
+            if wr.w > 10.0f0 && wr.h > 10.0f0
+                draw!(list, wr, wtex)
+            end
+            end_canvas!(ui, list)
+        end
+    elseif app.show_slice &&
             ((app.show_contours && !isempty(app.slice.contour_u1)) || !isempty(app.nulls))
         hm_rect = widget_rect(ui, hm_id)
         if hm_rect.w > 20.0f0 && hm_rect.h > 20.0f0
@@ -710,11 +802,17 @@ function _parse_cli_args(args::Vector{String})
     export_jl = ""
     project_in = ""
     project_out = ""
+    with_worker = false
+    shm_name = ""
     for arg in args
         if arg == "--headless"
             headless = true
         elseif arg == "--cpu"
             cpu = true
+        elseif arg == "--with-worker"
+            with_worker = true
+        elseif startswith(arg, "--shm=")
+            shm_name = arg[7:end]
         elseif arg == "--light"
             theme_preset = THEME_LIGHT
         elseif startswith(arg, "--theme=")
@@ -752,6 +850,7 @@ function _parse_cli_args(args::Vector{String})
     return (;
         headless, cpu, frames, preset, screenshot, theme_preset, ui_density,
         export_vti, export_vtk, export_vtp, export_jl, project_in, project_out,
+        with_worker, shm_name,
     )
 end
 
@@ -805,5 +904,14 @@ function run_gui(; args::Vector{String} = ARGS)::Cint
         drawlist_cap = 65536,
         atlas = _load_gui_atlas(),
     )
-    return run_app!(app, render_app!; config = cfg, print_stats = false)
+    if !isempty(opts.shm_name)
+        worker_attach!(app.worker, opts.shm_name)
+    elseif opts.with_worker
+        worker_start!(app.worker)
+    end
+    try
+        return run_app!(app, render_app!; config = cfg, print_stats = false)
+    finally
+        worker_stop!(app.worker)
+    end
 end

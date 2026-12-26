@@ -1,0 +1,7 @@
+[deps]
+MagnetostaticsWorker = "b41d8a32-7c4e-4f19-9a2e-6d3c5b8f1042"
+Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+MagnetostaticsWorker = {path = ".."}

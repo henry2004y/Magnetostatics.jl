@@ -183,4 +183,46 @@ using Test
             @test occursin("_custom_expr", sc_expr) && occursin("src_expr", sc_expr)
         end
     end
+
+    @testset "WorkerBridge in-memory protocol and Solvers tab" begin
+        app = AppState(; preset_id = Int32(1), sidebar_tab = Int32(5))
+        ws = app.worker
+        wb = worker_connect_inmemory!(ws)
+        @test ws.connected
+        ws.task_id = WORKER_TASK_FFT
+        ws.grid_n = Int32(10)
+        @test worker_send_solve!(ws)
+        # Changing dropdown before polling must not alter published result metadata
+        ws.task_id = WORKER_TASK_POISSON
+        ok, cmd = Strata.shm_poll_cmd!(wb)
+        @test ok && cmd.kind == Strata.SHM_CMD_SET_PARAM
+        sc = Strata.shm_writer_scalars(wb)
+        sc[1] = Float64(WORKER_TASK_FFT)
+        sc[3] = 4.2
+        sc[8] = 0.0
+        sc[9] = 1.0
+        sc[13] = Float64(WORKER_VIEW_RECON)
+        sc[16] = 1.0
+        y1 = Strata.shm_writer_ys(wb, 1)
+        fill!(y1, 1.0)
+        y1[1] = NaN
+        Strata.shm_writer_set_meta!(wb, 0.0042, Int64(1), Int32(128), Int32(1))
+        Strata.shm_publish!(wb)
+        @test worker_poll!(ws)
+        @test ws.has_result
+        @test ws.solve_count == Int64(1)
+        @test occursin("FFTSolver", ws.plot_config.title)
+        @test isfinite(ws.plot_config.default_domain.y_min) &&
+            isfinite(ws.plot_config.default_domain.y_max)
+        @test worker_texture(ws) !== nothing
+        mktempdir() do tmp
+            ps = joinpath(tmp, "solvers_tab.png")
+            @test MagnetostaticsGUI._render_app_to_png!(app, ps)
+            @test isfile(ps) && filesize(ps) > 1000
+        end
+        worker_stop!(ws)
+        @test !ws.connected
+        @test !ws.has_result
+        Strata.shm_close!(wb)
+    end
 end

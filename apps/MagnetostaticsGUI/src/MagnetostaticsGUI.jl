@@ -7,8 +7,14 @@ using StaticArrays: SA, SMatrix, SVector
 using Strata
 
 export Vec3, Vec3f, SourceSpec, TopologyScene, FieldLineData, SliceData
-export NullPointInfo, LineCutData, TopologyMetrics, AppState
+export NullPointInfo, LineCutData, TopologyMetrics, AppState, WorkerBridgeState
 export PRESET_NAMES, SOURCE_KIND_NAMES, SLICE_PLANE_NAMES, SLICE_QTY_NAMES
+export WORKER_TASK_NAMES, WORKER_VIEW_NAMES
+export WORKER_TASK_RECON_AXI, WORKER_TASK_RECON_3D, WORKER_TASK_RECON_GSR
+export WORKER_TASK_FFT, WORKER_TASK_POISSON, WORKER_TASK_CONDUCTING_SPHERE
+export WORKER_VIEW_RECON, WORKER_VIEW_ERROR, WORKER_VIEW_SIGMA
+export mg_shm_spec, worker_connect_inmemory!, worker_attach!, worker_start!
+export worker_stop!, worker_send_solve!, worker_poll!, worker_texture
 export load_preset!, add_source!, eval_b, eval_psi, compile_expr_program, eval_expr_b
 export trace_scene_fieldlines!, sample_slice!, detect_nulls!, compute_cut_and_metrics!
 export write_field_vti, write_field_vtk, write_geometry_vtp, write_cut_csv
@@ -25,6 +31,8 @@ include("tracing.jl")
 include("viewport3d.jl")
 include("io_vtk.jl")
 include("io_project.jl")
+include("worker_protocol.jl")
+include("worker_bridge.jl")
 include("app.jl")
 
 function (@main)(args::Vector{String})::Cint
