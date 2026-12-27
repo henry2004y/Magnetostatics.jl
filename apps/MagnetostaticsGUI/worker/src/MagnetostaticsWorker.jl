@@ -380,12 +380,12 @@ function _solve_recon_gsr!(b::Strata.ShmBridge, st::WorkerEngineState)::String
     frame = hcat(ex, cross(ez, ex), ez)
     origin = SVector(0.0, 0.0, 0.0)
     mu0 = Magnetostatics.μ₀
-    Afun(x, y) = 0.001x^2 - 0.0005y^2 + 0.0003x * y + 0.001x + 0.003y
+    Afun(x, y) = 0.001x^2 - 0.0005y^2 + 0.0003x * y + 0.001x + 0.0005y
     Bzfun(a) = 0.01 + 0.2a
     Ptfun(a) = 1000.0 - 0.001a / mu0
     pfun(x, y) = Ptfun(Afun(x, y)) - Bzfun(Afun(x, y))^2 / (2.0 * mu0)
     bfun(x, y) = SVector(
-        0.003 - 0.001y + 0.0003x,
+        0.0005 - 0.001y + 0.0003x,
         -0.002x - 0.001 - 0.0003y,
         Bzfun(Afun(x, y)),
     )
@@ -399,7 +399,7 @@ function _solve_recon_gsr!(b::Strata.ShmBridge, st::WorkerEngineState)::String
         bscale = 1.0e-4 * st.noise
         Bobs .+= bscale .* randn(rng, size(Bobs))
     end
-    ys = collect(range(-0.15, 0.15; length = 31))
+    ys = collect(range(-0.1, 0.1; length = 31))
     gsr = reconstruct_grad_shafranov(
         times, Bobs, pressures;
         crossing_velocity = 2.0 * ex,
@@ -414,7 +414,7 @@ function _solve_recon_gsr!(b::Strata.ShmBridge, st::WorkerEngineState)::String
     ge = zeros(Float64, WORKER_TEX_W, WORKER_TEX_H)
     gs = zeros(Float64, WORKER_TEX_W, WORKER_TEX_H)
     xg = range(-1.0, 1.0; length = WORKER_TEX_W)
-    yg = range(-0.15, 0.15; length = WORKER_TEX_H)
+    yg = range(-0.1, 0.1; length = WORKER_TEX_H)
     sum_e2 = 0.0
     max_e = 0.0
     for j in 1:WORKER_TEX_H, i in 1:WORKER_TEX_W
