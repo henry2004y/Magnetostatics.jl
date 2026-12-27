@@ -118,6 +118,11 @@ mutable struct AppState
     null_summary_str::String
     status_msg::String
     worker::WorkerBridgeState
+    mcp::McpServer
+    handoff::HandoffState
+    in_offscreen_render::Bool
+    agent_undo_stack::Vector{AgentSnapshot}
+    agent_last_action::String
     dirty::Bool
     slice_dirty::Bool
 end
@@ -164,6 +169,11 @@ function AppState(;
         "Nulls: none",
         "Ready",
         WorkerBridgeState(),
+        McpServer(),
+        HandoffState(),
+        false,
+        AgentSnapshot[],
+        "",
         true,
         true,
     )
@@ -514,6 +524,10 @@ function _render_export_tab!(ui::UIContext, app::AppState)::Nothing
         ok = write_cut_csv(p, app.cut)
         app.status_msg = ok ? ("Saved " * p) : "CSV export failed"
     end
+    if ui_button!(ui, widget_id("ms_send_tp"), "Send to TestParticleGUI";
+            variant = VARIANT_PRIMARY)
+        app.status_msg = start_testparticle_handoff!(app; dims = dims)
+    end
     ui_label!(ui, app.status_msg)
     return nothing
 end
@@ -532,7 +546,11 @@ function render_app!(
         update_heatmap!(app.slice_hm, app.slice.values)
         app.slice_dirty = false
     end
-    worker_poll!(app.worker)
+    if !app.in_offscreen_render
+        worker_poll!(app.worker)
+        poll_testparticle_handoff!(app)
+        mcp_server_poll!(app.mcp, app)
+    end
     show_worker_res = app.sidebar_tab == Int32(5) && app.worker.has_result
 
     _apply_theme_and_density!(ui, app)
@@ -581,6 +599,25 @@ function render_app!(
     if ui_button!(ui, widget_id("ms_rst_cam"), "Reset View";
             variant = VARIANT_SECONDARY, height = 28.0f0)
         reset_camera!(app.cam)
+    end
+    if ui_button!(ui, widget_id("ms_hdr_mcp"),
+            app.mcp.active ? "Agent: On" : "Agent: Off";
+            variant = app.mcp.active ? VARIANT_PRIMARY : VARIANT_SECONDARY,
+            height = 28.0f0)
+        if app.mcp.active
+            mcp_server_stop!(app.mcp)
+            app.status_msg = "MCP Agent Bridge stopped"
+        else
+            ok = mcp_server_start!(app.mcp; port = MCP_DEFAULT_PORT)
+            app.status_msg = ok ?
+                ("MCP listening on " * mcp_endpoint_url(app.mcp)) :
+                app.mcp.last_error
+        end
+    end
+    if !isempty(app.agent_undo_stack) &&
+            ui_button!(ui, widget_id("ms_hdr_undo"), "Undo";
+                variant = VARIANT_SECONDARY, height = 28.0f0)
+        undo_agent_edit!(app)
     end
     end_container!(ui)
 
@@ -770,8 +807,14 @@ function _render_app_to_png!(
     fb = Framebuffer(width, height)
     metrics = AppMetrics()
     metrics.fps = 60.0f0
-    for _ in 1:2
-        render_app!(list, app, ui, Float32(width), Float32(height), metrics)
+    prev_off = app.in_offscreen_render
+    app.in_offscreen_render = true
+    try
+        for _ in 1:2
+            render_app!(list, app, ui, Float32(width), Float32(height), metrics)
+        end
+    finally
+        app.in_offscreen_render = prev_off
     end
     clear!(fb, ui.theme.bg)
     execute!(fb, list, atlas)
@@ -811,6 +854,10 @@ function _parse_cli_args(args::Vector{String})
     project_out = ""
     with_worker = false
     shm_name = ""
+    mcp_enabled = false
+    mcp_port = MCP_DEFAULT_PORT
+    mcp_no_auth = false
+    mcp_stdio = false
     for arg in args
         if arg == "--headless"
             headless = true
@@ -820,6 +867,18 @@ function _parse_cli_args(args::Vector{String})
             with_worker = true
         elseif startswith(arg, "--shm=")
             shm_name = arg[7:end]
+        elseif arg == "--mcp"
+            mcp_enabled = true
+        elseif startswith(arg, "--mcp-port=")
+            v = tryparse(UInt16, arg[12:end])
+            if v !== nothing
+                mcp_port = v
+                mcp_enabled = true
+            end
+        elseif arg == "--mcp-no-auth"
+            mcp_no_auth = true
+        elseif arg == "--mcp-stdio"
+            mcp_stdio = true
         elseif arg == "--light"
             theme_preset = THEME_LIGHT
         elseif startswith(arg, "--theme=")
@@ -857,17 +916,21 @@ function _parse_cli_args(args::Vector{String})
     return (;
         headless, cpu, frames, preset, screenshot, theme_preset, ui_density,
         export_vti, export_vtk, export_vtp, export_jl, project_in, project_out,
-        with_worker, shm_name,
+        with_worker, shm_name, mcp_enabled, mcp_port, mcp_no_auth, mcp_stdio,
     )
 end
 
 function run_gui(; args::Vector{String} = ARGS)::Cint
     opts = _parse_cli_args(args)
+    if opts.mcp_stdio
+        return run_mcp_stdio(; preset_id = opts.preset, theme_preset = opts.theme_preset)
+    end
     app = AppState(;
         preset_id = opts.preset,
         theme_preset = opts.theme_preset,
         ui_density = opts.ui_density,
     )
+    app.mcp.require_auth = !opts.mcp_no_auth
     if !isempty(opts.project_in)
         ok, _ = load_project_json(opts.project_in, app.scene)
         ok || return Cint(1)
@@ -916,9 +979,14 @@ function run_gui(; args::Vector{String} = ARGS)::Cint
     elseif opts.with_worker
         worker_start!(app.worker)
     end
+    if opts.mcp_enabled
+        mcp_server_start!(app.mcp; port = opts.mcp_port)
+    end
     try
         return run_app!(app, render_app!; config = cfg, print_stats = false)
     finally
+        handoff_reset!(app.handoff)
+        mcp_server_stop!(app.mcp)
         worker_stop!(app.worker)
     end
 end

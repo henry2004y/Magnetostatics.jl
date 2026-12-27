@@ -24,7 +24,12 @@ end
         st = WorkerEngineState()
         for tid in Int32(1):Int32(6)
             _send_task!(host, tid; grid_n = Int64(10))
-            @test worker_handle_step!(st, worker)
+            if tid == WORKER_TASK_RECON_GSR
+                did = @test_nowarn worker_handle_step!(st, worker)
+                @test did
+            else
+                @test worker_handle_step!(st, worker)
+            end
             @test Strata.shm_acquire!(host)
             sc = Strata.shm_reader_scalars(host)
             meta = Strata.shm_reader_meta(host)

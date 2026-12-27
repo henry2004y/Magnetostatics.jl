@@ -193,7 +193,7 @@ function worker_attach!(ws::WorkerBridgeState, shm_name::String)::Bool
         ws.status_str = "Waiting for worker on " * shm_name
         return true
     catch err
-        ws.status_str = "SHM create failed: " * sprint(showerror, err)
+        ws.status_str = "SHM create failed: " * @_caught_error_msg(err)
         return false
     end
 end
@@ -220,7 +220,7 @@ function worker_start!(
     b = try
         Strata.shm_create(shm_name, mg_shm_spec())
     catch err
-        ws.status_str = "SHM create failed: " * sprint(showerror, err)
+        ws.status_str = "SHM create failed: " * @_caught_error_msg(err)
         return false
     end
     log_path = joinpath(tempdir(), "magnetostatics_worker_" * string(getpid()) * ".log")

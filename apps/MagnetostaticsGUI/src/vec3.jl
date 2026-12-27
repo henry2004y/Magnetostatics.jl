@@ -38,3 +38,29 @@ end
 
 @inline to_sv3(a::Vec3)::SVector{3, Float64} = SA[a.x, a.y, a.z]
 @inline from_sv3(v::SVector{3, Float64})::Vec3 = Vec3(v[1], v[2], v[3])
+
+macro _caught_error_msg(err)
+    return quote
+        let _e = $(esc(err))
+            if _e isa Base.IOError
+                _e.msg
+            elseif _e isa SystemError
+                _e.prefix
+            elseif _e isa ArgumentError
+                _m = _e.msg
+                _m isa String ? _m : "Invalid argument"
+            elseif _e isa InexactError
+                "Numeric value out of range"
+            elseif _e isa DomainError
+                "Numeric domain error"
+            elseif _e isa BoundsError
+                "Index out of bounds"
+            elseif _e isa ErrorException
+                _m = _e.msg
+                _m isa String ? _m : "Internal tool error"
+            else
+                "Internal tool error"
+            end
+        end
+    end
+end
