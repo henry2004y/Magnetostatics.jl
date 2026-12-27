@@ -1,0 +1,90 @@
+name: GUI CI
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "apps/MagnetostaticsGUI/**"
+      - "lib/MagnetostaticsCore/**"
+      - "src/**"
+      - "Project.toml"
+      - ".github/workflows/gui-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/MagnetostaticsGUI/**"
+      - "lib/MagnetostaticsCore/**"
+      - "src/**"
+      - "Project.toml"
+      - ".github/workflows/gui-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-gui:
+    name: MagnetostaticsGUI - Julia ${{ matrix.version }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - '1'
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install native SDL2 and FreeType (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Instantiate and test MagnetostaticsGUI
+        shell: bash
+        run: |
+          set -euo pipefail
+          julia --startup-file=no --project=apps/MagnetostaticsGUI -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+
+  test-gui-worker:
+    name: MagnetostaticsWorker - Julia ${{ matrix.version }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - '1'
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install native SDL2 and FreeType (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Instantiate and test MagnetostaticsWorker
+        shell: bash
+        run: |
+          set -euo pipefail
+          julia --startup-file=no --project=apps/MagnetostaticsGUI/worker -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
