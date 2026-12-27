@@ -103,7 +103,7 @@ function build_figure(
     k = Int64(1)
     while k <= n_arms
         phi0 = 2.0 * Float64(pi) * Float64(k - 1) / Float64(n_arms)
-        xs, ys = _trace_arm_xy(spiral, phi0, lim * 1.2, Int64(240))
+        xs, ys = _trace_arm_xy(spiral, phi0, lim * 1.2, Int64(900))
         col = isodd(k) ? :steelblue : :crimson
         WasmMakie.lines!(ax1, xs, ys; color = col, linewidth = 1.6)
         k += Int64(1)
@@ -154,6 +154,9 @@ function verify_native()
     b = sp(SA[AU_M, 0.0, 0.0])
     psi = atan(abs(b[2]), abs(b[1])) * (180.0 / Float64(pi))
     @assert 40.0 < psi < 55.0
+    sp_worst = ParkerSpiral(B0_REF, R0_M; v_sw = 2.0e5, Omega = 2.0 * OMEGA0)
+    wx, wy = _trace_arm_xy(sp_worst, 0.0, 3.0, Int64(900))
+    @assert hypot(wx[end], wy[end]) >= 3.0
     fig = build_figure(400.0, 1.0, 8.0)
     rec = WasmMakie.RecordingCtx(; canvas_w = fig.width, canvas_h = fig.height)
     WasmMakie.render!(fig, rec)
