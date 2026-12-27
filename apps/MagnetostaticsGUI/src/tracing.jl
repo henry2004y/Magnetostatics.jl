@@ -230,8 +230,21 @@ function _extract_contours!(
                 elseif code == 4 || code == 11
                     _push_contour_seg!(cu, cv, ex1, ey1, ex2, ey2)
                 elseif code == 5 || code == 10
-                    _push_contour_seg!(cu, cv, ex3, ey3, ex0, ey0)
-                    _push_contour_seg!(cu, cv, ex1, ey1, ex2, ey2)
+                    denom = (v00 + v11) - (v10 + v01)
+                    v_saddle = abs(denom) > 1.0e-18 ?
+                        (v00 * v11 - v10 * v01) / denom :
+                        0.25 * (v00 + v10 + v11 + v01)
+                    if abs(v_saddle - lvl) <= 1.0e-15 * max(1.0, abs(lvl))
+                        _push_contour_seg!(cu, cv, ex0, ey0, ex2, ey2)
+                        _push_contour_seg!(cu, cv, ex3, ey3, ex1, ey1)
+                    elseif (code == 5 && v_saddle > lvl) ||
+                            (code == 10 && v_saddle < lvl)
+                        _push_contour_seg!(cu, cv, ex0, ey0, ex1, ey1)
+                        _push_contour_seg!(cu, cv, ex3, ey3, ex2, ey2)
+                    else
+                        _push_contour_seg!(cu, cv, ex3, ey3, ex0, ey0)
+                        _push_contour_seg!(cu, cv, ex1, ey1, ex2, ey2)
+                    end
                 elseif code == 6 || code == 9
                     _push_contour_seg!(cu, cv, ex0, ey0, ex2, ey2)
                 elseif code == 7 || code == 8
@@ -301,7 +314,7 @@ function sample_slice!(
             b = eval_b(scene, pos)
             bm = vnorm(b)
             psi_val = (plane == SLICE_PLANE_RZ || plane == SLICE_PLANE_XZ) ?
-                eval_psi(scene, u, v) : 0.0
+                eval_psi(scene, pos.x, pos.y, pos.z) : 0.0
             slice.psi_vals[j, i] = psi_val
             if isfinite(psi_val)
                 psi_val < pmin && (pmin = psi_val)
@@ -420,9 +433,11 @@ end
 function _locate_3d_null(scene::TopologyScene, start::Vec3, h::Float64)
     x = start
     f = to_sv3(eval_b(scene, x))
+    all(isfinite, f) || return x, NaN, :degenerate
     res = norm(f)
     for _ in 1:24
         J = _field_jac_3d(scene, x, h)
+        all(isfinite, J) || return x, res, :degenerate
         scale = maximum(abs, J)
         scale <= 1.0e-16 && break
         w1, w2, w3, v1, v2, v3 = _svd_3x3_gui(J / scale)
@@ -442,18 +457,22 @@ function _locate_3d_null(scene::TopologyScene, start::Vec3, h::Float64)
             cand = Vec3(x.x + alpha * step[1], x.y + alpha * step[2], x.z + alpha * step[3])
             if _in_domain(scene, cand)
                 fc = to_sv3(eval_b(scene, cand))
-                rc = norm(fc)
-                if isfinite(rc) && rc < res
-                    x, f, res = cand, fc, rc
-                    accepted = true
-                    break
+                if all(isfinite, fc)
+                    rc = norm(fc)
+                    if isfinite(rc) && rc < res
+                        x, f, res = cand, fc, rc
+                        accepted = true
+                        break
+                    end
                 end
             end
             alpha *= 0.5
         end
         accepted || break
     end
-    kind = res <= 1.0e-7 ? _classify_3d_gui(_field_jac_3d(scene, x, h)) : :unconverged
+    J_end = _field_jac_3d(scene, x, h)
+    all(isfinite, J_end) || return x, res, :degenerate
+    kind = res <= 1.0e-7 ? _classify_3d_gui(J_end) : :unconverged
     return x, res, kind
 end
 
@@ -464,6 +483,7 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
     zmin, zmax = scene.bmin.z, scene.bmax.z
     b0 = eval_b(scene, Vec3(R, 0.0, Z))
     f1, f2 = b0.x, b0.z
+    (isfinite(f1) && isfinite(f2)) || return R, Z, NaN, :degenerate
     res = hypot(f1, f2)
     inv2h = inv(2.0 * h)
     for _ in 1:24
@@ -471,6 +491,9 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
         bRm = eval_b(scene, Vec3(R - h, 0.0, Z))
         bZp = eval_b(scene, Vec3(R, 0.0, Z + h))
         bZm = eval_b(scene, Vec3(R, 0.0, Z - h))
+        (isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
+            isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)) ||
+            return R, Z, res, :degenerate
         j11 = (bRp.x - bRm.x) * inv2h
         j21 = (bRp.z - bRm.z) * inv2h
         j12 = (bZp.x - bZm.x) * inv2h
@@ -487,7 +510,7 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
             Zc = Z + alpha * sZ
             if rmin <= Rc <= rmax && zmin <= Zc <= zmax
                 bc = eval_b(scene, Vec3(Rc, 0.0, Zc))
-                rc = hypot(bc.x, bc.z)
+                rc = (isfinite(bc.x) && isfinite(bc.z)) ? hypot(bc.x, bc.z) : NaN
                 if isfinite(rc) && rc < res
                     R, Z, f1, f2, res = Rc, Zc, bc.x, bc.z, rc
                     accepted = true
@@ -502,6 +525,9 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
     bRm = eval_b(scene, Vec3(R - h, 0.0, Z))
     bZp = eval_b(scene, Vec3(R, 0.0, Z + h))
     bZm = eval_b(scene, Vec3(R, 0.0, Z - h))
+    (isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
+        isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)) ||
+        return R, Z, res, :degenerate
     j11 = (bRp.x - bRm.x) * inv2h
     j21 = (bRp.z - bRm.z) * inv2h
     j12 = (bZp.x - bZm.x) * inv2h
@@ -579,10 +605,15 @@ function compute_cut_and_metrics!(
             b = eval_b(scene, Vec3(R, 0.0, 0.0))
             bm = vnorm(b)
             cut.coords[i] = R
-            cut.bmag_mt[i] = bm * 1.0e3
-            cut.bz_mt[i] = b.z * 1.0e3
-            bm < b_min && (b_min = bm)
-            bm > b_max && (b_max = bm)
+            if isfinite(bm)
+                cut.bmag_mt[i] = bm * 1.0e3
+                cut.bz_mt[i] = b.z * 1.0e3
+                bm < b_min && (b_min = bm)
+                bm > b_max && (b_max = bm)
+            else
+                cut.bmag_mt[i] = 0.0
+                cut.bz_mt[i] = 0.0
+            end
         end
     else
         z_lo, z_hi = scene.bmin.z, scene.bmax.z
@@ -592,10 +623,15 @@ function compute_cut_and_metrics!(
             b = eval_b(scene, Vec3(0.0, 0.0, z))
             bm = vnorm(b)
             cut.coords[i] = z
-            cut.bmag_mt[i] = bm * 1.0e3
-            cut.bz_mt[i] = b.z * 1.0e3
-            bm < b_min && (b_min = bm)
-            bm > b_max && (b_max = bm)
+            if isfinite(bm)
+                cut.bmag_mt[i] = bm * 1.0e3
+                cut.bz_mt[i] = b.z * 1.0e3
+                bm < b_min && (b_min = bm)
+                bm > b_max && (b_max = bm)
+            else
+                cut.bmag_mt[i] = 0.0
+                cut.bz_mt[i] = 0.0
+            end
         end
     end
 
@@ -612,23 +648,27 @@ function compute_cut_and_metrics!(
         py = scene.roi_min.y + (Float64(iy) / 3.0) * (scene.roi_max.y - scene.roi_min.y)
         pz = scene.roi_min.z + (Float64(iz) / 3.0) * (scene.roi_max.z - scene.roi_min.z)
         bm = vnorm(eval_b(scene, Vec3(px, py, pz)))
-        bm < rmin_roi && (rmin_roi = bm)
-        bm > rmax_roi && (rmax_roi = bm)
+        if isfinite(bm)
+            bm < rmin_roi && (rmin_roi = bm)
+            bm > rmax_roi && (rmax_roi = bm)
+        end
     end
 
-    metrics.b_center_t = b0
+    metrics.b_center_t = isfinite(b0) ? b0 : NaN
     metrics.b_min_t = isfinite(b_min) ? b_min : 0.0
     metrics.b_max_t = b_max
     rm = b_min > 1.0e-18 ? b_max / b_min : 1.0
     metrics.mirror_ratio = max(1.0, rm)
     metrics.loss_cone_deg = asin(clamp(1.0 / sqrt(metrics.mirror_ratio), 0.0, 1.0)) *
         (180.0 / Float64(pi))
-    metrics.uniformity_pct = b0 > 1.0e-18 ? 100.0 * (rmax_roi - rmin_roi) / b0 : 0.0
+    metrics.uniformity_pct = (isfinite(b0) && b0 > 1.0e-18 && isfinite(rmin_roi)) ?
+        100.0 * (rmax_roi - rmin_roi) / b0 : NaN
     rm_s = string(round(metrics.mirror_ratio; digits = 2))
     lc_s = string(round(metrics.loss_cone_deg; digits = 1))
-    un_s = string(round(metrics.uniformity_pct; digits = 2))
+    un_s = isfinite(metrics.uniformity_pct) ?
+        (string(round(metrics.uniformity_pct; digits = 2)) * "%") : "N/A"
     bm_s = string(round(metrics.b_max_t * 1.0e3; digits = 2))
     metrics.summary_str = "Rm=" * rm_s * "  α_lc=" * lc_s * "°  ROI ΔB/B₀=" *
-        un_s * "%  |B|max=" * bm_s * " mT"
+        un_s * "  |B|max=" * bm_s * " mT"
     return nothing
 end

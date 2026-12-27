@@ -55,7 +55,10 @@ function write_field_vti(
                 for i in 0:(nx - 1)
                     x = ox + i * dx
                     b = eval_b(scene, Vec3(x, y, z))
-                    println(io, "          ", b.x, " ", b.y, " ", b.z)
+                    bx = isfinite(b.x) ? b.x : 0.0
+                    by = isfinite(b.y) ? b.y : 0.0
+                    bz = isfinite(b.z) ? b.z : 0.0
+                    println(io, "          ", bx, " ", by, " ", bz)
                 end
             end
         end
@@ -99,7 +102,10 @@ function write_field_vtk(
                 for i in 0:(nx - 1)
                     x = ox + i * dx
                     b = eval_b(scene, Vec3(x, y, z))
-                    println(io, b.x, " ", b.y, " ", b.z)
+                    bx = isfinite(b.x) ? b.x : 0.0
+                    by = isfinite(b.y) ? b.y : 0.0
+                    bz = isfinite(b.z) ? b.z : 0.0
+                    println(io, bx, " ", by, " ", bz)
                 end
             end
         end

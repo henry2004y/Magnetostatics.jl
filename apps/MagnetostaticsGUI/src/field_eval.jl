@@ -109,7 +109,7 @@ function _eval_source_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float
         x = r[1] - ctr[1]
         z = r[3] - ctr[3]
         denom = cosh(z / L) + eps * cos(x / Lx)
-        abs(denom) < 1.0e-12 && return zero(SVector{3, Float64})
+        abs(denom) < 1.0e-12 && return SA[NaN, NaN, NaN]
         bx = -s.current * sinh(z / L) / denom
         bz = -s.current * (L * eps / Lx) * sin(x / Lx) / denom
         return SA[bx, 0.0, bz]
@@ -123,7 +123,7 @@ function _eval_source_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float
         y = r[2] - ctr[2]
         z = r[3] - ctr[3]
         R2 = x * x + y * y
-        R2 < 1.0e-12 && return zero(SVector{3, Float64})
+        R2 < 1.0e-12 && return SA[NaN, NaN, NaN]
         inv_R04 = inv(R0^4)
         br_r = -2.0 * psi0 * inv_R04 * z / (kappa * kappa)
         bp_r = (R0 * B0) / R2
@@ -164,48 +164,50 @@ function eval_b(scene::TopologyScene, r::Vec3)::Vec3
         bs += eval_expr_b(scene.expr_prog, rv)
     end
     (isfinite(bs[1]) && isfinite(bs[2]) && isfinite(bs[3])) ||
-        return Vec3(0.0, 0.0, 0.0)
+        return Vec3(NaN, NaN, NaN)
     return from_sv3(bs)
 end
 
-function _eval_source_psi(s::SourceSpec, R::Float64, Z::Float64)::Float64
+function _eval_source_psi(
+        s::SourceSpec, x::Float64, y::Float64, z::Float64,
+    )::Float64
     k = s.kind
     ctr = to_sv3(s.center)
     n_hat = to_sv3(vnormalize(s.normal))
+    rho = hypot(x, y)
     if k == SRC_LOOP
-        return _loop_psi_rz(R, Z, s.radius, s.current, ctr, n_hat)
+        return _loop_psi_rz(rho, z, s.radius, s.current, ctr, n_hat)
     elseif k == SRC_HELMHOLTZ
         off = (0.5 * s.sep_or_len) * n_hat
-        return _loop_psi_rz(R, Z, s.radius, s.current, ctr - off, n_hat) +
-            _loop_psi_rz(R, Z, s.radius, s.current, ctr + off, n_hat)
+        return _loop_psi_rz(rho, z, s.radius, s.current, ctr - off, n_hat) +
+            _loop_psi_rz(rho, z, s.radius, s.current, ctr + off, n_hat)
     elseif k == SRC_ANTI_HELMHOLTZ
         off = (0.5 * s.sep_or_len) * n_hat
-        return _loop_psi_rz(R, Z, s.radius, s.current, ctr - off, n_hat) +
-            _loop_psi_rz(R, Z, s.radius, -s.current, ctr + off, n_hat)
+        return _loop_psi_rz(rho, z, s.radius, s.current, ctr - off, n_hat) +
+            _loop_psi_rz(rho, z, s.radius, -s.current, ctr + off, n_hat)
     elseif k == SRC_SOLENOID
         nturns = max(2, round(Int, s.p1))
         L = max(s.sep_or_len, 1.0e-3)
         acc = 0.0
         for i in 1:nturns
             zoff = -0.5 * L + L * Float64(i - 1) / Float64(nturns - 1)
-            acc += _loop_psi_rz(R, Z, s.radius, s.current, ctr + zoff * n_hat, n_hat)
+            acc += _loop_psi_rz(rho, z, s.radius, s.current, ctr + zoff * n_hat, n_hat)
         end
         return acc
     elseif k == SRC_DIPOLE
-        rho = abs(R)
         rho < 1.0e-9 && return 0.0
         dip = Dipole(s.current * n_hat, ctr)
-        A = vector_potential(dip, SA[rho, 0.0, Z])
+        A = vector_potential(dip, SA[rho, 0.0, z])
         return rho * A[2]
     elseif k == SRC_UNIFORM
-        return 0.5 * R * R * s.current * n_hat[3]
+        return 0.5 * rho * rho * s.current * n_hat[3]
     elseif k == SRC_HARRIS
         L = max(s.radius, 1.0e-4)
-        return -s.current * L * log(cosh((Z - ctr[3]) / L))
+        return -s.current * L * log(cosh((z - ctr[3]) / L))
     elseif k == SRC_FADEEV
         L = max(s.radius, 1.0e-4)
         Lx = max(s.sep_or_len, 1.0e-4)
-        val = cosh((Z - ctr[3]) / L) + s.p1 * cos((R - ctr[1]) / Lx)
+        val = cosh((z - ctr[3]) / L) + s.p1 * cos((x - ctr[1]) / Lx)
         return val > 1.0e-12 ? -s.current * L * log(val) : 0.0
     elseif k == SRC_SOLOVEV
         R0 = max(s.radius, 0.1)
@@ -213,9 +215,12 @@ function _eval_source_psi(s::SourceSpec, R::Float64, Z::Float64)::Float64
         B0 = s.current
         q0 = max(s.p1, 0.1)
         psi0 = (R0 * B0 * kappa) / (2.0 * q0)
-        z = Z - ctr[3]
-        R2 = R * R
-        return psi0 * inv(R0^4) * ((R2 * z * z) / (kappa * kappa) + 0.25 * (R2 - R0^2)^2)
+        lx = x - ctr[1]
+        ly = y - ctr[2]
+        lz = z - ctr[3]
+        R2 = lx * lx + ly * ly
+        return psi0 * inv(R0^4) *
+            ((R2 * lz * lz) / (kappa * kappa) + 0.25 * (R2 - R0^2)^2)
     elseif k == SRC_FLARE
         R_pf = max(s.radius, 0.05)
         z_pf = s.sep_or_len
@@ -225,24 +230,30 @@ function _eval_source_psi(s::SourceSpec, R::Float64, Z::Float64)::Float64
         I_ef = s.p3
         I_p = s.p4
         zh = SA[0.0, 0.0, 1.0]
-        acc = _loop_psi_rz(R, Z, R_pf, I_pf, SA[0.0, 0.0, z_pf], zh) +
-            _loop_psi_rz(R, Z, R_pf, I_pf, SA[0.0, 0.0, -z_pf], zh) +
-            _loop_psi_rz(R, Z, R_ef, I_ef, SA[0.0, 0.0, z_ef], zh) +
-            _loop_psi_rz(R, Z, R_ef, I_ef, SA[0.0, 0.0, -z_ef], zh)
+        acc = _loop_psi_rz(rho, z, R_pf, I_pf, SA[0.0, 0.0, z_pf], zh) +
+            _loop_psi_rz(rho, z, R_pf, I_pf, SA[0.0, 0.0, -z_pf], zh) +
+            _loop_psi_rz(rho, z, R_ef, I_ef, SA[0.0, 0.0, z_ef], zh) +
+            _loop_psi_rz(rho, z, R_ef, I_ef, SA[0.0, 0.0, -z_ef], zh)
         if abs(I_p) > 1.0e-6
-            acc += _loop_psi_rz(R, Z, R_pf, I_p, SA[0.0, 0.0, 0.0], zh)
+            acc += _loop_psi_rz(rho, z, R_pf, I_p, SA[0.0, 0.0, 0.0], zh)
         end
         return acc
     end
     return 0.0
 end
 
-function eval_psi(scene::TopologyScene, R::Float64, Z::Float64)::Float64
+function eval_psi(
+        scene::TopologyScene, x::Float64, y::Float64, z::Float64,
+    )::Float64
     acc = 0.0
     @inbounds for i in eachindex(scene.sources)
         s = scene.sources[i]
         s.enabled || continue
-        acc += _eval_source_psi(s, R, Z)
+        acc += _eval_source_psi(s, x, y, z)
     end
     return isfinite(acc) ? acc : NaN
+end
+
+function eval_psi(scene::TopologyScene, R::Float64, Z::Float64)::Float64
+    return eval_psi(scene, R, 0.0, Z)
 end

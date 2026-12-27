@@ -60,15 +60,30 @@ function _default_user_dir()::String
     end
 end
 
-function _safe_domain(xs::Vector{Float64}, ys::Vector{Float64})::PlotDomain
-    (isempty(xs) || isempty(ys)) && return PlotDomain(-1.0, 1.0, 0.0, 1.0)
+function _safe_domain(
+        xs::Vector{Float64}, y1::Vector{Float64}, y2::Vector{Float64} = Float64[],
+    )::PlotDomain
+    (isempty(xs) || (isempty(y1) && isempty(y2))) && return PlotDomain(-1.0, 1.0, 0.0, 1.0)
     xmin, xmax = extrema(xs)
-    ymin, ymax = extrema(ys)
+    ymin = Inf
+    ymax = -Inf
+    for v in y1
+        if isfinite(v)
+            v < ymin && (ymin = v)
+            v > ymax && (ymax = v)
+        end
+    end
+    for v in y2
+        if isfinite(v)
+            v < ymin && (ymin = v)
+            v > ymax && (ymax = v)
+        end
+    end
     (!isfinite(xmin) || !isfinite(xmax) || xmax <= xmin) && (xmin = -1.0; xmax = 1.0)
     if !isfinite(ymin) || !isfinite(ymax) || ymax <= ymin
-        pad = max(abs(ymin) * 0.1, 1.0)
-        ymin -= pad
-        ymax += pad
+        pad = isfinite(ymin) ? max(abs(ymin) * 0.1, 1.0) : 1.0
+        ymin = isfinite(ymin) ? (ymin - pad) : -1.0
+        ymax = isfinite(ymax) ? (ymax + pad) : 1.0
     end
     return PlotDomain(xmin, xmax, ymin, ymax)
 end
@@ -184,7 +199,7 @@ function _refresh_plot!(app::AppState)::Nothing
             app.cut.coords, app.cut.bz_mt, c2; label = "Bz [mT]", stroke_w = 1.6f0,
         ),
     )
-    dom = _safe_domain(app.cut.coords, app.cut.bmag_mt)
+    dom = _safe_domain(app.cut.coords, app.cut.bmag_mt, app.cut.bz_mt)
     app.plot_config = PlotConfig(;
         title = "1D Field Cut",
         x_label = app.cut.xlabel,
@@ -587,26 +602,35 @@ function render_app!(
 
     end_base!(ui, list)
 
-    if app.show_slice && app.show_contours && !isempty(app.slice.contour_u1)
+    if app.show_slice &&
+            ((app.show_contours && !isempty(app.slice.contour_u1)) || !isempty(app.nulls))
         hm_rect = widget_rect(ui, hm_id)
         if hm_rect.w > 20.0f0 && hm_rect.h > 20.0f0
             ir = Strata._heatmap_img_rect(hm_rect, "", true)
             du = max(app.slice.xmax - app.slice.xmin, 1.0e-12)
             dv = max(app.slice.ymax - app.slice.ymin, 1.0e-12)
             if ir.w > 10.0f0 && ir.h > 10.0f0
-                c_col = rgba(255, 255, 255, 190)
-                cu = app.slice.contour_u1
-                cv = app.slice.contour_v1
-                for k in 1:2:(length(cu) - 1)
-                    x1 = ir.x + Float32((cu[k] - app.slice.xmin) / du) * ir.w
-                    y1 = ir.y + Float32(1.0 - (cv[k] - app.slice.ymin) / dv) * ir.h
-                    x2 = ir.x + Float32((cu[k + 1] - app.slice.xmin) / du) * ir.w
-                    y2 = ir.y + Float32(1.0 - (cv[k + 1] - app.slice.ymin) / dv) * ir.h
-                    draw!(list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
-                        Stroke(c_col, 1.0f0))
+                if app.show_contours && !isempty(app.slice.contour_u1)
+                    c_col = rgba(255, 255, 255, 190)
+                    cu = app.slice.contour_u1
+                    cv = app.slice.contour_v1
+                    for k in 1:2:(length(cu) - 1)
+                        x1 = ir.x + Float32((cu[k] - app.slice.xmin) / du) * ir.w
+                        y1 = ir.y + Float32(1.0 - (cv[k] - app.slice.ymin) / dv) * ir.h
+                        x2 = ir.x + Float32((cu[k + 1] - app.slice.xmin) / du) * ir.w
+                        y2 = ir.y + Float32(1.0 - (cv[k + 1] - app.slice.ymin) / dv) * ir.h
+                        draw!(list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
+                            Stroke(c_col, 1.0f0))
+                    end
                 end
                 for np in app.nulls
-                    u_n = app.slice_plane == SLICE_PLANE_YZ ? np.point.y : np.point.x
+                    u_n = if app.slice_plane == SLICE_PLANE_YZ
+                        np.point.y
+                    elseif app.slice_plane == SLICE_PLANE_RZ
+                        hypot(np.point.x, np.point.y)
+                    else
+                        np.point.x
+                    end
                     v_n = app.slice_plane == SLICE_PLANE_XY ? np.point.y : np.point.z
                     if app.slice.xmin <= u_n <= app.slice.xmax &&
                             app.slice.ymin <= v_n <= app.slice.ymax
@@ -741,6 +765,7 @@ function run_gui(; args::Vector{String} = ARGS)::Cint
     if !isempty(opts.project_in)
         ok, _ = load_project_json(opts.project_in, app.scene)
         ok || return Cint(1)
+        app.code_buf = CodeBuffer(app.scene.expr_code; capacity = 16384)
         recompute_all!(app)
     end
     if !isempty(opts.export_vti)

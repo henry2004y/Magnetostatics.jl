@@ -39,8 +39,44 @@ using Test
 
         app_s = AppState(; preset_id = Int32(6))
         @test any(np -> np.is_poloidal && np.kind === :O_point, app_s.nulls)
+        @test !any(np -> !np.is_poloidal, app_s.nulls)
         op = first(filter(np -> np.is_poloidal && np.kind === :O_point, app_s.nulls))
         @test abs(op.point.x - 1.8) < 1.0e-4
+        b_axis = eval_b(app_s.scene, Vec3(0.0, 0.0, 0.15))
+        @test all(isnan, (b_axis.x, b_axis.y, b_axis.z))
+
+        @test isnan(app_a.metrics.uniformity_pct)
+        @test occursin("N/A", app_a.metrics.summary_str)
+        @test app_a.plot_config.default_domain.y_min < 0.0
+
+        # Translated Solov'ev flux tracks source-local center and offset X-Z slice
+        s_tr = TopologyScene(; preset_id = Int32(6))
+        s_tr.sources[1].center = Vec3(0.5, 0.0, 0.0)
+        @test abs(eval_psi(s_tr, 2.3, 0.0, 0.0) - eval_psi(app_s.scene, 1.8, 0.0, 0.0)) <
+            1.0e-12
+        sl_mid = SliceData(16, 16)
+        sl_off = SliceData(16, 16)
+        sample_slice!(sl_mid, app_s.scene; plane = Int32(2), qty = Int32(7), frac = 0.5f0)
+        sample_slice!(sl_off, app_s.scene; plane = Int32(2), qty = Int32(7), frac = 0.8f0)
+        @test maximum(abs.(sl_off.psi_vals .- sl_mid.psi_vals)) > 0.1
+
+        # Marching squares asymptotic decider
+        cu = Float64[]
+        cv = Float64[]
+        grid_pos = [2.0 -1.0; -1.0 2.0]
+        MagnetostaticsGUI._extract_contours!(
+            cu, cv, [0.0, 1.0], [0.0, 1.0], grid_pos, [0.0],
+        )
+        @test length(cu) == 4
+        # Should isolate negative corners (10 at x=1,y=0 and 01 at x=0,y=1)
+        @test abs(cu[1] - 2.0 / 3.0) < 1.0e-12 && abs(cv[2] - 1.0 / 3.0) < 1.0e-12
+        empty!(cu); empty!(cv)
+        grid_sad = [1.0 -1.0; -1.0 1.0]
+        MagnetostaticsGUI._extract_contours!(
+            cu, cv, [0.0, 1.0], [0.0, 1.0], grid_sad, [0.0],
+        )
+        @test length(cu) == 4
+        @test abs(cu[1] - 0.5) < 1.0e-12 && abs(cu[2] - 0.5) < 1.0e-12
 
         for pid in Int32(1):Int32(length(PRESET_NAMES))
             app = AppState(; preset_id = pid)
@@ -92,6 +128,59 @@ using Test
                 eval_b(scene2, Vec3(0.75, 0.0, 0.1)) -
                 eval_b(app.scene, Vec3(0.75, 0.0, 0.1))
             ) < 1.0e-12
+
+            # Empty sources array clears destination sources
+            empty_scene = TopologyScene(; preset_id = Int32(1))
+            empty!(empty_scene.sources)
+            empty_scene.use_custom_expr = true
+            MagnetostaticsGUI.set_custom_expr!(empty_scene, "Bx = 0\nBy = 0\nBz = 0.015")
+            ep = joinpath(tmp, "empty_src.json")
+            @test save_project_json(ep, empty_scene)
+            dst_scene = TopologyScene(; preset_id = Int32(1))
+            ok_e, err_e = load_project_json(ep, dst_scene)
+            @test ok_e && isempty(err_e)
+            @test isempty(dst_scene.sources)
+            @test dst_scene.use_custom_expr
+
+            # --project-in refreshes editor buffer
+            shot_in = joinpath(tmp, "proj_in.png")
+            @test run_gui(;
+                args = ["--cpu", "--headless", "--project-in=$ep", "--screenshot=$shot_in"],
+            ) == Cint(0)
+
+            # Invalid custom expression rejects script export
+            bad_scene = TopologyScene(; preset_id = Int32(1))
+            bad_scene.use_custom_expr = true
+            MagnetostaticsGUI.set_custom_expr!(bad_scene, "Bx = sin(")
+            @test_throws ArgumentError generate_julia_script(bad_scene)
+            @test !write_julia_script(joinpath(tmp, "bad.jl"), bad_scene)
+
+            # Solenoid, Dipole cutoff, TorusKnot + Uniform, and Custom expr scripts
+            s_sol = TopologyScene(; preset_id = Int32(1))
+            empty!(s_sol.sources)
+            add_source!(s_sol, Int32(4)) # SRC_SOLENOID
+            sc_sol = generate_julia_script(s_sol)
+            @test occursin("CompositeField", sc_sol) && !occursin("Solenoid(", sc_sol)
+
+            s_dip = TopologyScene(; preset_id = Int32(1))
+            empty!(s_dip.sources)
+            add_source!(s_dip, Int32(5)) # SRC_DIPOLE
+            sc_dip = generate_julia_script(s_dip)
+            @test occursin("_CallableField", sc_dip)
+
+            s_knot = TopologyScene(; preset_id = Int32(1))
+            empty!(s_knot.sources)
+            add_source!(s_knot, Int32(7)) # SRC_TORUS_KNOT
+            add_source!(s_knot, Int32(6)) # SRC_UNIFORM
+            sc_knot = generate_julia_script(s_knot)
+            @test occursin("cross(ref, nh)", sc_knot) &&
+                occursin("CompositeField((src_1, src_2))", sc_knot)
+
+            s_expr = TopologyScene(; preset_id = Int32(1))
+            s_expr.use_custom_expr = true
+            MagnetostaticsGUI.set_custom_expr!(s_expr, "Bx = 0\nBy = 0\nBz = 0.005")
+            sc_expr = generate_julia_script(s_expr)
+            @test occursin("_custom_expr", sc_expr) && occursin("src_expr", sc_expr)
         end
     end
 end
