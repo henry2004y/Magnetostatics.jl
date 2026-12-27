@@ -3,7 +3,7 @@
 const BAKED_ATLAS_MAGIC = UInt8['T', 'P', 'F', 'A', '1']
 const BAKED_ATLAS_FILENAME = "strata_atlas.mgfa"
 const BAKED_ATLAS_MAX_PIXELS = Int64(64 * 1024 * 1024)
-const PHYSICS_EXTRA_CHARSET = "₀₁₂ρψακΔ∇μ⊥∥°"
+const PHYSICS_EXTRA_CHARSET = "₀₁₂³·—–×±≤≥°αβθκλμπρσφψΔ∇⊥∥"
 
 @inline function _tpfa_write_u8(io::IO, v::UInt8)::Nothing
     write(io, v)

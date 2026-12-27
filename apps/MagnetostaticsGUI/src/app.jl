@@ -15,10 +15,12 @@ function _safe_load_sdf_font(
     )::SDFFontAtlas
     try
         return load_sdf_font(
-            path, 40;
+            path;
+            base_px = 40,
+            atlas_size = 1536,
             mono_path = mono_path,
+            bold_path = "",
             fallback_path = fallback_path,
-            extra_charset = PHYSICS_EXTRA_CHARSET,
         )
     catch
         return empty_sdf_atlas()
@@ -33,7 +35,7 @@ function _load_gui_atlas()::SDFFontAtlas
     for bp in baked_cands
         if isfile(bp)
             atlas = read_baked_atlas(bp)
-            atlas !== nothing && return atlas
+            atlas.loaded && return atlas
         end
     end
     fpath = ""
@@ -258,15 +260,16 @@ function recompute_all!(app::AppState)::Nothing
 end
 
 function _apply_theme_and_density!(ui::UIContext, app::AppState)::Nothing
-    if app.theme_preset == THEME_LIGHT
-        ui.theme = light_theme()
+    th = if app.theme_preset == THEME_LIGHT
+        light_theme()
     elseif app.theme_preset == THEME_STARSHIP
-        ui.theme = starship_theme()
+        starship_theme()
     elseif app.theme_preset == THEME_HIGH_CONTRAST
-        ui.theme = high_contrast_theme()
+        high_contrast_theme()
     else
-        ui.theme = dark_theme()
+        dark_theme()
     end
+    set_theme!(ui, ui.ui_scale == 1.0f0 ? th : scale_theme(th, ui.ui_scale))
     want_den = if app.ui_density == Int32(2)
         DENSITY_STANDARD
     elseif app.ui_density == Int32(3)
@@ -275,6 +278,25 @@ function _apply_theme_and_density!(ui::UIContext, app::AppState)::Nothing
         DENSITY_COMPACT
     end
     set_density!(ui, want_den)
+    return nothing
+end
+
+function _render_sidebar_tabs!(ui::UIContext, app::AppState)::Nothing
+    for row in (1:3, 4:6)
+        begin_hstack!(ui; gap = 4.0f0, weight = 0.0f0)
+        for i in row
+            is_act = app.sidebar_tab == Int32(i)
+            if ui_button!(
+                    ui, widget_id("ms_side_tab_" * string(i)), SIDEBAR_TABS[i];
+                    selected = is_act,
+                    variant = is_act ? VARIANT_PRIMARY : VARIANT_SECONDARY,
+                    min_w = 0.0f0, height = 24.0f0, weight = 1.0f0,
+                )
+                app.sidebar_tab = Int32(i)
+            end
+        end
+        end_container!(ui)
+    end
     return nothing
 end
 
@@ -578,10 +600,14 @@ function render_app!(
         end
         app.dirty = true
     end
-    app.theme_preset = ui_dropdown!(
+    new_theme = ui_dropdown!(
         ui, widget_id("ms_hdr_theme"), app.theme_preset, THEME_PRESET_NAMES;
         width = 120.0f0, height = 28.0f0,
     )
+    if new_theme != app.theme_preset
+        app.theme_preset = new_theme
+        _refresh_plot!(app)
+    end
     app.ui_density = ui_dropdown!(
         ui, widget_id("ms_hdr_den"), app.ui_density, DENSITY_NAMES;
         width = 115.0f0, height = 28.0f0,
@@ -627,13 +653,11 @@ function render_app!(
 
     begin_split!(
         ui, widget_id("ms_main_split");
-        vertical = false, default_ratio = 0.25f0, min_px = 260.0f0, weight = 1.0f0,
+        vertical = false, default_ratio = 0.27f0, min_px = 270.0f0, weight = 1.0f0,
     )
 
     begin_panel!(ui, "Designer"; padding = Edges(8.0f0), gap = m.spacing, weight = 1.0f0)
-    app.sidebar_tab = ui_tab_bar!(
-        ui, widget_id("ms_side_tab"), app.sidebar_tab, SIDEBAR_TABS; height = 28.0f0,
-    )
+    _render_sidebar_tabs!(ui, app)
     begin_scroll!(ui, widget_id("ms_side_scroll"); gap = m.spacing, weight = 1.0f0)
     if app.sidebar_tab == Int32(1)
         _render_sources_tab!(ui, app)
