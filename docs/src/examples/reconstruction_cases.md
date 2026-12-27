@@ -22,6 +22,10 @@ are restricted to the **exterior**. The fitted smooth continuation inside the
 sphere is not the physical interior solution. The cap is not a closed surface,
 and this example does not reconstruct a global multiply connected exterior.
 
+## Interactive Preview: Aperture & Hidden Topology
+
+<WasmMakieDemo name="reconstruction_preview" />
+
 ## Problems and measurements
 
 ```@example reconstruction_cases

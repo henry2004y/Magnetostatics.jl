@@ -18,6 +18,10 @@ where ``r_0`` is the source-surface radius where the field is purely radial and 
     Since ``B_\phi \propto (r - r_0)``, choosing ``r_0 = 1`` AU would make the field purely radial at Earth.
     To obtain the usual spiral angle of about ``45^\circ`` at 1 AU, place ``r_0`` at the source surface and scale ``B_0`` so that ``B_r`` matches the observed value at 1 AU.
 
+## Interactive Demo
+
+<WasmMakieDemo name="parker_spiral" />
+
 ## Basic Usage
 
 ```@example parker
