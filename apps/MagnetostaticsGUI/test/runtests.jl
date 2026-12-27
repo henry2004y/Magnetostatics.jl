@@ -225,4 +225,78 @@ using Test
         @test !ws.has_result
         Strata.shm_close!(wb)
     end
+
+    @testset "Worker view metadata, ring guard, and error log refresh" begin
+        @test worker_task_has_uncertainty(WORKER_TASK_RECON_AXI)
+        @test worker_task_has_uncertainty(WORKER_TASK_RECON_3D)
+        @test !worker_task_has_uncertainty(WORKER_TASK_RECON_GSR)
+        @test !worker_task_has_uncertainty(WORKER_TASK_FFT)
+        @test !worker_task_has_uncertainty(WORKER_TASK_POISSON)
+        @test !worker_task_has_uncertainty(WORKER_TASK_CONDUCTING_SPHERE)
+
+        gsr_views = worker_task_view_names(WORKER_TASK_RECON_GSR)
+        @test gsr_views[3] == "Flux |A|"
+        @test worker_view_unit(WORKER_TASK_RECON_GSR, WORKER_VIEW_SIGMA) == "T·m"
+        @test worker_view_unit(WORKER_TASK_RECON_GSR, WORKER_VIEW_RECON) == "T"
+        @test length(worker_task_view_names(WORKER_TASK_FFT)) == 2
+        @test worker_normalize_view(WORKER_TASK_FFT, WORKER_VIEW_SIGMA) ==
+            WORKER_VIEW_RECON
+        @test worker_task_view_names(WORKER_TASK_CONDUCTING_SPHERE) ==
+            String["Total |B|", "Induced |B_ind|", "Incident |B_inc|"]
+
+        app = AppState(; preset_id = Int32(1), sidebar_tab = Int32(5))
+        ws = app.worker
+        wb = worker_connect_inmemory!(ws)
+
+        # Legend label tracks task uncertainty support rather than raw view_mode
+        for (tid, vid, expected_lbl) in (
+            (WORKER_TASK_RECON_AXI, WORKER_VIEW_SIGMA, "σ|B| [T]"),
+            (WORKER_TASK_FFT, WORKER_VIEW_SIGMA, "True / Ref [T]"),
+            (WORKER_TASK_CONDUCTING_SPHERE, WORKER_VIEW_SIGMA, "Incident |B_inc| [T]"),
+        )
+            sc = Strata.shm_writer_scalars(wb)
+            sc[1] = Float64(tid)
+            sc[13] = Float64(vid)
+            sc[16] = 1.0
+            Strata.shm_writer_set_meta!(wb, 0.001, Int64(1), Int32(16), Int32(1))
+            Strata.shm_publish!(wb)
+            @test worker_poll!(ws)
+            @test ws.series_views[2].label == expected_lbl
+        end
+
+        # Late-arriving error log refreshes error status; new solve clears in_error
+        sc = Strata.shm_writer_scalars(wb)
+        sc[1] = Float64(WORKER_TASK_FFT)
+        sc[16] = -1.0
+        Strata.shm_writer_set_meta!(wb, 0.0, Int64(2), Int32(0), Int32(0))
+        Strata.shm_publish!(wb)
+        @test worker_poll!(ws)
+        @test ws.in_error
+        @test ws.status_str == "Worker error"
+        Strata.shm_push_log!(wb, "boom")
+        @test !worker_poll!(ws)
+        @test ws.status_str == "Worker error: boom"
+        @test worker_send_solve!(ws)
+        @test !ws.in_error
+        @test startswith(ws.status_str, "Solving ")
+        Strata.shm_push_log!(wb, "info")
+        @test !worker_poll!(ws)
+        @test startswith(ws.status_str, "Solving ")
+        while Strata.shm_poll_cmd!(wb)[1]
+        end
+
+        # Ring capacity guard rejects solve before enqueueing a partial request
+        for _ in 1:9
+            @test worker_send_solve!(ws)
+        end
+        free_before = MagnetostaticsGUI._shm_cmd_ring_free(ws.bridge)
+        @test free_before == 1
+        @test !worker_send_solve!(ws)
+        @test MagnetostaticsGUI._shm_cmd_ring_free(ws.bridge) == 1
+        @test Strata.shm_send_cmd!(
+            ws.bridge, Strata.ShmCommand(Strata.SHM_CMD_SHUTDOWN),
+        )
+        worker_stop!(ws)
+        Strata.shm_close!(wb)
+    end
 end

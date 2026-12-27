@@ -438,9 +438,12 @@ function _render_solvers_tab!(ui::UIContext, app::AppState)::Nothing
     ws.task_id = ui_dropdown!(
         ui, widget_id("ms_wrk_task"), ws.task_id, WORKER_TASK_NAMES; height = 28.0f0,
     )
+    ws.view_mode = worker_normalize_view(ws.task_id, ws.view_mode)
+    vnames = worker_task_view_names(ws.task_id)
     ws.view_mode = ui_dropdown!(
-        ui, widget_id("ms_wrk_view"), ws.view_mode, WORKER_VIEW_NAMES; height = 28.0f0,
+        ui, widget_id("ms_wrk_view"), ws.view_mode, vnames; height = 28.0f0,
     )
+    ws.view_mode = worker_normalize_view(ws.task_id, ws.view_mode)
     ng = ui_slider!(ui, widget_id("ms_wrk_n"), "Grid / Patches", Float32(ws.grid_n),
         6.0f0, 24.0f0; is_int = true)
     ws.grid_n = round(Int32, ng)
@@ -629,15 +632,19 @@ function render_app!(
         split_second!(ui)
         if show_worker_res
             res_task = _safe_worker_task_id(app.worker.scalars[WSCAL_TASK])
-            res_view = _safe_worker_view_id(app.worker.scalars[WSCAL_VIEW_MODE])
-            wtitle = worker_task_name(res_task) * "  " * worker_view_name(res_view)
+            res_view = worker_normalize_view(
+                res_task, _safe_worker_view_id(app.worker.scalars[WSCAL_VIEW_MODE]),
+            )
+            wtitle = worker_task_name(res_task) * "  " *
+                worker_view_name(res_task, res_view)
+            vunit = worker_view_unit(res_task, res_view)
             fmin_s = isfinite(app.worker.field_min) ?
                 string(round(app.worker.field_min; sigdigits = 3)) : "NaN"
             fmax_s = isfinite(app.worker.field_max) ?
                 string(round(app.worker.field_max; sigdigits = 3)) : "NaN"
             begin_panel!(ui, wtitle; padding = Edges(6.0f0), gap = 4.0f0, weight = 1.0f0)
             ui_canvas!(ui, wrk_tex_id; width = 220.0f0, height = 220.0f0, weight = 1.0f0)
-            ui_label!(ui, "Range [" * fmin_s * ", " * fmax_s * "] T")
+            ui_label!(ui, "Range [" * fmin_s * ", " * fmax_s * "] " * vunit)
             end_container!(ui)
         else
             stitle = SLICE_PLANE_NAMES[Int(app.slice_plane)] * "  " *

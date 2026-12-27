@@ -22,6 +22,12 @@ mutable struct WorkerEngineState
     reg::Float64
     noise::Float64
     length_scale::Float64
+    next_task_id::Int32
+    next_view_mode::Int32
+    next_grid_n::Int32
+    next_reg::Float64
+    next_noise::Float64
+    next_length_scale::Float64
     solve_count::Int64
     pending_solve::Bool
     running::Bool
@@ -29,6 +35,12 @@ end
 
 function WorkerEngineState()
     return WorkerEngineState(
+        WORKER_TASK_RECON_AXI,
+        WORKER_VIEW_RECON,
+        Int32(12),
+        1.0e-6,
+        0.01,
+        0.7,
         WORKER_TASK_RECON_AXI,
         WORKER_VIEW_RECON,
         Int32(12),
@@ -136,13 +148,15 @@ function _write_result!(
         extra_val::String,
         extra_unit::String,
     )::Nothing
-    active = if st.view_mode == WORKER_VIEW_ERROR
+    eff_view = worker_normalize_view(st.task_id, st.view_mode)
+    active = if eff_view == WORKER_VIEW_ERROR
         grid_err
-    elseif st.view_mode == WORKER_VIEW_SIGMA
+    elseif eff_view == WORKER_VIEW_SIGMA
         grid_sig
     else
         grid_recon
     end
+    has_unc = worker_task_has_uncertainty(st.task_id)
     fmin, fmax = _fill_tex_from_grid!(b, active)
     sc = Strata.shm_writer_scalars(b)
     @inbounds begin
@@ -151,14 +165,14 @@ function _write_result!(
         sc[WSCAL_TIME_MS] = time_ms
         sc[WSCAL_RMS_ERR] = rms_err
         sc[WSCAL_MAX_ERR] = max_err
-        sc[WSCAL_MAX_SIGMA] = max_sig
+        sc[WSCAL_MAX_SIGMA] = has_unc ? max_sig : 0.0
         sc[WSCAL_RESIDUAL] = residual
         sc[WSCAL_FIELD_MIN] = fmin
         sc[WSCAL_FIELD_MAX] = fmax
         sc[WSCAL_GRID_N] = Float64(st.grid_n)
         sc[WSCAL_REG] = st.reg
         sc[WSCAL_NOISE] = st.noise
-        sc[WSCAL_VIEW_MODE] = Float64(st.view_mode)
+        sc[WSCAL_VIEW_MODE] = Float64(eff_view)
         sc[WSCAL_NSAMPLES] = Float64(n_samples)
         sc[WSCAL_LSCALE] = st.length_scale
         sc[WSCAL_STATUS] = 1.0
@@ -175,12 +189,23 @@ function _write_result!(
     cells = fill("", WORKER_TABLE_ROWS, WORKER_TABLE_COLS)
     cells[1, 1] = "Solver"; cells[1, 2] = worker_task_name(st.task_id)
     cells[2, 1] = "Time"; cells[2, 2] = _fmt_num(time_ms); cells[2, 3] = "ms"
-    cells[3, 1] = "RMS Err"; cells[3, 2] = _fmt_num(rms_err); cells[3, 3] = "T"
-    cells[4, 1] = "Max Err"; cells[4, 2] = _fmt_num(max_err); cells[4, 3] = "T"
-    cells[5, 1] = "Max σ"; cells[5, 2] = _fmt_num(max_sig); cells[5, 3] = "T"
+    if st.task_id == WORKER_TASK_CONDUCTING_SPHERE
+        cells[3, 1] = "Int RMS"; cells[3, 2] = _fmt_num(rms_err); cells[3, 3] = "T"
+        cells[4, 1] = "Int Max"; cells[4, 2] = _fmt_num(max_err); cells[4, 3] = "T"
+    else
+        cells[3, 1] = "RMS Err"; cells[3, 2] = _fmt_num(rms_err); cells[3, 3] = "T"
+        cells[4, 1] = "Max Err"; cells[4, 2] = _fmt_num(max_err); cells[4, 3] = "T"
+    end
+    if has_unc
+        cells[5, 1] = "Max σ"; cells[5, 2] = _fmt_num(max_sig); cells[5, 3] = "T"
+    elseif st.task_id == WORKER_TASK_RECON_GSR
+        cells[5, 1] = "Max |A|"; cells[5, 2] = _fmt_num(max_sig); cells[5, 3] = "T·m"
+    elseif st.task_id == WORKER_TASK_CONDUCTING_SPHERE
+        cells[5, 1] = "Max |B_ind|"; cells[5, 2] = _fmt_num(max_sig); cells[5, 3] = "T"
+    end
     cells[6, 1] = "Samples"; cells[6, 2] = string(n_samples)
     cells[7, 1] = extra_label; cells[7, 2] = extra_val; cells[7, 3] = extra_unit
-    cells[8, 1] = "View"; cells[8, 2] = worker_view_name(st.view_mode)
+    cells[8, 1] = "View"; cells[8, 2] = worker_view_name(st.task_id, eff_view)
     Strata.shm_publish_table!(b, cells)
     Strata.shm_writer_set_meta!(b, time_ms * 1.0e-3, st.solve_count, Int32(slen), Int32(1))
     Strata.shm_publish!(b)
@@ -404,13 +429,14 @@ function _solve_recon_gsr!(b::Strata.ShmBridge, st::WorkerEngineState)::String
         err > max_e && (max_e = err)
     end
     rms_e = sqrt(sum_e2 / (WORKER_TEX_W * WORKER_TEX_H))
+    max_flux = maximum(gs)
     cx = collect(range(-1.0, 1.0; length = WORKER_SERIES_LEN))
     cy1 = [norm(gsr(origin + frame * SVector(x, 0.0, 0.0))) for x in cx]
     cy2 = [norm(bfun(x, 0.0)) for x in cx]
     dt_ms = (time_ns() - t0) * 1.0e-6
     res_rms = Float64(gsr.diagnostics.gs_residual_rms)
     _write_result!(
-        b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, 0.0, res_rms, npts,
+        b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, max_flux, res_rms, npts,
         "GS Res", _fmt_num(res_rms), "T/m",
     )
     return "GSR done: rms=$(_fmt_num(rms_e)) T, gs_res=$(_fmt_num(res_rms))"
@@ -539,6 +565,7 @@ function _solve_conducting_sphere!(b::Strata.ShmBridge, st::WorkerEngineState)::
         end
     end
     rms_e = n_int > 0 ? sqrt(sum_e2 / n_int) : 0.0
+    max_ind = maximum(ge)
     cx = collect(range(-1.8, 1.8; length = WORKER_SERIES_LEN))
     cy1 = [hypot(x, 1.05) < sph_r * 0.9 ? 0.0 :
         norm(solve(bs, loop, SA[x, 0.0, 1.05]) + solve(bs, kmesh, SA[x, 0.0, 1.05]))
@@ -547,7 +574,7 @@ function _solve_conducting_sphere!(b::Strata.ShmBridge, st::WorkerEngineState)::
     dt_ms = (time_ns() - t0) * 1.0e-6
     npatches = nth * nph
     _write_result!(
-        b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, 0.0, rms_e, npatches,
+        b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, max_ind, rms_e, npatches,
         "Patches", string(npatches), "BEM",
     )
     return "ConductingSphere done: $(npatches) patches in $(_fmt_num(dt_ms)) ms"
@@ -556,22 +583,31 @@ end
 function _apply_cmd!(st::WorkerEngineState, cmd::Strata.ShmCommand)::Nothing
     if cmd.kind == Strata.SHM_CMD_SET_PARAM
         if cmd.param_id == WPARAM_TASK
-            st.task_id = Int32(clamp(cmd.arg_i64, 1, length(WORKER_TASK_NAMES)))
+            st.next_task_id = Int32(clamp(cmd.arg_i64, 1, length(WORKER_TASK_NAMES)))
         elseif cmd.param_id == WPARAM_REG
-            cmd.arg_f64 > 0.0 && (st.reg = cmd.arg_f64)
+            cmd.arg_f64 > 0.0 && (st.next_reg = cmd.arg_f64)
         elseif cmd.param_id == WPARAM_GRID_N
-            st.grid_n = Int32(clamp(cmd.arg_i64, 6, 24))
+            st.next_grid_n = Int32(clamp(cmd.arg_i64, 6, 24))
         elseif cmd.param_id == WPARAM_NOISE
-            st.noise = clamp(cmd.arg_f64, 0.0, 0.5)
+            st.next_noise = clamp(cmd.arg_f64, 0.0, 0.5)
         elseif cmd.param_id == WPARAM_LENGTH_SCALE
-            cmd.arg_f64 > 0.0 && (st.length_scale = cmd.arg_f64)
+            cmd.arg_f64 > 0.0 && (st.next_length_scale = cmd.arg_f64)
         elseif cmd.param_id == WPARAM_VIEW_MODE
-            st.view_mode = Int32(clamp(cmd.arg_i64, 1, length(WORKER_VIEW_NAMES)))
+            st.next_view_mode = Int32(clamp(cmd.arg_i64, 1, length(WORKER_VIEW_NAMES)))
         end
     elseif cmd.kind == Strata.SHM_CMD_ACTION
-        cmd.arg_i64 == WACT_SOLVE && (st.pending_solve = true)
+        if cmd.arg_i64 == WACT_SOLVE && st.running
+            st.task_id = st.next_task_id
+            st.view_mode = worker_normalize_view(st.task_id, st.next_view_mode)
+            st.grid_n = st.next_grid_n
+            st.reg = st.next_reg
+            st.noise = st.next_noise
+            st.length_scale = st.next_length_scale
+            st.pending_solve = true
+        end
     elseif cmd.kind == Strata.SHM_CMD_SHUTDOWN
         st.running = false
+        st.pending_solve = false
     end
     return nothing
 end
@@ -582,7 +618,7 @@ function worker_handle_step!(st::WorkerEngineState, b::Strata.ShmBridge)::Bool
         ok || break
         _apply_cmd!(st, cmd)
     end
-    st.pending_solve || return false
+    (st.running && st.pending_solve) || return false
     st.pending_solve = false
     st.solve_count += Int64(1)
     try
@@ -601,12 +637,12 @@ function worker_handle_step!(st::WorkerEngineState, b::Strata.ShmBridge)::Bool
         end
         Strata.shm_push_log!(b, msg)
     catch err
+        Strata.shm_push_log!(b, "Solve failed: " * sprint(showerror, err))
         sc = Strata.shm_writer_scalars(b)
         sc[WSCAL_STATUS] = -1.0
         sc[WSCAL_TASK] = Float64(st.task_id)
         Strata.shm_writer_set_meta!(b, 0.0, st.solve_count, Int32(0), Int32(0))
         Strata.shm_publish!(b)
-        Strata.shm_push_log!(b, "Solve failed: " * sprint(showerror, err))
     end
     return true
 end

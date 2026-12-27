@@ -41,6 +41,89 @@ end
         Strata.shm_close!(host)
     end
 
+    @testset "Command staging, shutdown guard, and task view metadata" begin
+        host, worker = Strata.shm_create_inmemory(mg_shm_spec())
+        st = WorkerEngineState()
+
+        # Solve followed by shutdown in same step must not launch solve
+        _send_task!(host, WORKER_TASK_FFT; grid_n = Int64(10))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(Strata.SHM_CMD_SHUTDOWN))
+        @test !worker_handle_step!(st, worker)
+        @test !st.running
+        @test st.solve_count == Int64(0)
+
+        # Partial SET_PARAM without WACT_SOLVE must not mutate active task_id
+        st2 = WorkerEngineState()
+        _send_task!(host, WORKER_TASK_RECON_GSR; grid_n = Int64(10))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_VIEW_MODE,
+            arg_i64 = Int64(WORKER_VIEW_SIGMA),
+        ))
+        # Trailing partial task change with no WACT_SOLVE
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_TASK,
+            arg_i64 = Int64(WORKER_TASK_FFT),
+        ))
+        @test worker_handle_step!(st2, worker)
+        @test st2.task_id == WORKER_TASK_RECON_GSR
+        @test Strata.shm_acquire!(host)
+        @test Strata.shm_reader_table_cell(host, 5, 1) == "Max |A|"
+        @test Strata.shm_reader_table_cell(host, 5, 3) == "T·m"
+        @test Strata.shm_reader_table_cell(host, 8, 2) == "Reconstructed |B|"
+
+        # GSR flux view publishes Max |A| and Flux |A| with zero WSCAL_MAX_SIGMA
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_TASK,
+            arg_i64 = Int64(WORKER_TASK_RECON_GSR),
+        ))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_VIEW_MODE,
+            arg_i64 = Int64(WORKER_VIEW_SIGMA),
+        ))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+        ))
+        @test worker_handle_step!(st2, worker)
+        @test Strata.shm_acquire!(host)
+        sc_gsr = Strata.shm_reader_scalars(host)
+        @test sc_gsr[6] == 0.0
+        @test Strata.shm_reader_table_cell(host, 8, 2) == "Flux |A|"
+
+        # FFT normalizes unsupported uncertainty view to WORKER_VIEW_RECON
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_TASK,
+            arg_i64 = Int64(WORKER_TASK_FFT),
+        ))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_VIEW_MODE,
+            arg_i64 = Int64(WORKER_VIEW_SIGMA),
+        ))
+        Strata.shm_send_cmd!(host, Strata.ShmCommand(
+            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+        ))
+        @test worker_handle_step!(st2, worker)
+        @test Strata.shm_acquire!(host)
+        sc_fft = Strata.shm_reader_scalars(host)
+        @test Int32(round(sc_fft[13])) == WORKER_VIEW_RECON
+        @test isempty(Strata.shm_reader_table_cell(host, 5, 1))
+
+        # Conducting sphere reports interior residual and Max |B_ind|
+        _send_task!(host, WORKER_TASK_CONDUCTING_SPHERE; grid_n = Int64(10))
+        @test worker_handle_step!(st2, worker)
+        @test Strata.shm_acquire!(host)
+        @test Strata.shm_reader_table_cell(host, 3, 1) == "Int RMS"
+        @test Strata.shm_reader_table_cell(host, 5, 1) == "Max |B_ind|"
+
+        Strata.shm_close!(worker)
+        Strata.shm_close!(host)
+    end
+
     @testset "Cross-process OS ShmBridge smoke" begin
         mktempdir() do tmp
             shm_name = "/mgt_" * string(getpid()) * "_" *

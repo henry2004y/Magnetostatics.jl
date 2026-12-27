@@ -3,7 +3,9 @@ mutable struct WorkerBridgeState
     shm_name::String
     connected::Bool
     owns_bridge::Bool
+    spawned_worker::Bool
     has_result::Bool
+    in_error::Bool
     task_id::Int32
     view_mode::Int32
     grid_n::Int32
@@ -55,6 +57,8 @@ function WorkerBridgeState()
         false,
         false,
         false,
+        false,
+        false,
         WORKER_TASK_RECON_AXI,
         WORKER_VIEW_RECON,
         Int32(12),
@@ -95,10 +99,18 @@ function _worker_refresh_plot!(ws::WorkerBridgeState)::Nothing
     y1_arr = Vector{Float64}(y1v)
     y2_arr = Vector{Float64}(y2v)
     res_task = _safe_worker_task_id(ws.scalars[WSCAL_TASK])
-    res_view = _safe_worker_view_id(ws.scalars[WSCAL_VIEW_MODE])
+    res_view = worker_normalize_view(
+        res_task, _safe_worker_view_id(ws.scalars[WSCAL_VIEW_MODE]),
+    )
     empty!(ws.series_views)
     lbl1 = res_task == WORKER_TASK_CONDUCTING_SPHERE ? "|B_total| [T]" : "Solved |B| [T]"
-    lbl2 = res_view == WORKER_VIEW_SIGMA ? "σ|B| [T]" : "True / Ref [T]"
+    lbl2 = if worker_task_has_uncertainty(res_task) && res_view == WORKER_VIEW_SIGMA
+        "σ|B| [T]"
+    elseif res_task == WORKER_TASK_CONDUCTING_SPHERE
+        "Incident |B_inc| [T]"
+    else
+        "True / Ref [T]"
+    end
     push!(
         ws.series_views,
         PlotSeriesView(x_arr, y1_arr, rgba(248, 113, 113); label = lbl1, stroke_w = 2.0f0),
@@ -161,6 +173,8 @@ function worker_connect_inmemory!(ws::WorkerBridgeState)::Strata.ShmBridge
     ws.shm_name = ":inmemory:"
     ws.connected = true
     ws.owns_bridge = true
+    ws.spawned_worker = false
+    ws.in_error = false
     ws.status_str = "Connected (in-memory)"
     return worker_b
 end
@@ -174,6 +188,8 @@ function worker_attach!(ws::WorkerBridgeState, shm_name::String)::Bool
         ws.shm_name = shm_name
         ws.connected = true
         ws.owns_bridge = true
+        ws.spawned_worker = false
+        ws.in_error = false
         ws.status_str = "Waiting for worker on " * shm_name
         return true
     catch err
@@ -224,17 +240,85 @@ function worker_start!(
     ws.shm_name = shm_name
     ws.connected = true
     ws.owns_bridge = true
+    ws.spawned_worker = true
+    ws.in_error = false
     ws.status_str = "Worker booting (" * shm_name * ")..."
     return true
 end
 
-function worker_stop!(ws::WorkerBridgeState)::Nothing
+function _shm_cmd_ring_free(b::Strata.ShmBridge)::Int
+    (b.is_open && b.base_ptr != C_NULL) || return 0
+    cap = UInt64(b.spec.cmd_ring_cap)
+    head = Strata._shm_atomic_load(b.base_ptr, Strata.SHM_OFF_CMD_HEAD)
+    tail = Strata._shm_atomic_load(b.base_ptr, Strata.SHM_OFF_CMD_TAIL)
+    used = head - tail
+    return used >= cap ? 0 : Int(cap - used)
+end
+
+function _terminate_worker_pid!(b::Strata.ShmBridge, wpid::Int64)::Nothing
+    @static if Sys.iswindows()
+        if b.win_worker_handle != C_NULL &&
+                Strata._shm_win_process_alive(b.win_worker_handle, b.win_worker_pid)
+            ccall(
+                (:TerminateProcess, "kernel32.dll"), Cint,
+                (Ptr{Cvoid}, UInt32), b.win_worker_handle, UInt32(1),
+            )
+        end
+    else
+        if wpid > Int64(0) && wpid != Int64(getpid()) &&
+                Strata._shm_pid_alive(Int32(wpid))
+            ccall(:kill, Cint, (Cint, Cint), Cint(wpid), Cint(15))
+            t0 = time()
+            while time() - t0 < 0.2
+                Strata._shm_pid_alive(Int32(wpid)) || return nothing
+                sleep(0.01)
+            end
+            if Strata._shm_pid_alive(Int32(wpid))
+                ccall(:kill, Cint, (Cint, Cint), Cint(wpid), Cint(9))
+            end
+        end
+    end
+    return nothing
+end
+
+function worker_stop!(
+        ws::WorkerBridgeState; shutdown_timeout_s::Float64 = 0.5,
+    )::Nothing
     b = ws.bridge
     if b !== nothing
         try
             if b.is_open
-                Strata.shm_send_cmd!(b, Strata.ShmCommand(Strata.SHM_CMD_SHUTDOWN))
-                sleep(0.05)
+                cmd = Strata.ShmCommand(Strata.SHM_CMD_SHUTDOWN)
+                sent = Strata.shm_send_cmd!(b, cmd)
+                t0 = time()
+                while !sent && (time() - t0) < shutdown_timeout_s
+                    sleep(0.01)
+                    sent = Strata.shm_send_cmd!(b, cmd)
+                end
+                if ws.spawned_worker
+                    wait_s = max(shutdown_timeout_s, 0.1)
+                    tw = time()
+                    while (time() - tw) < wait_s
+                        st = Strata.shm_worker_status(b)
+                        wpid = Strata.shm_worker_pid(b)
+                        if st == Strata.SHM_STATUS_STOPPED ||
+                                (wpid > Int64(0) && !Strata._shm_pid_alive(Int32(wpid)))
+                            break
+                        end
+                        sleep(0.01)
+                    end
+                    wpid = Strata.shm_worker_pid(b)
+                    alive = @static if Sys.iswindows()
+                        b.win_worker_handle != C_NULL && Strata._shm_win_process_alive(
+                            b.win_worker_handle, b.win_worker_pid,
+                        )
+                    else
+                        wpid > Int64(0) && Strata._shm_pid_alive(Int32(wpid))
+                    end
+                    alive && _terminate_worker_pid!(b, wpid)
+                elseif sent && ws.shm_name != ":inmemory:"
+                    sleep(0.05)
+                end
                 Strata.shm_close!(b)
             end
         catch
@@ -243,7 +327,9 @@ function worker_stop!(ws::WorkerBridgeState)::Nothing
     ws.bridge = nothing
     ws.connected = false
     ws.owns_bridge = false
+    ws.spawned_worker = false
     ws.has_result = false
+    ws.in_error = false
     ws.shm_name = ""
     ws.status_str = "Disconnected"
     return nothing
@@ -252,8 +338,10 @@ end
 function worker_send_solve!(ws::WorkerBridgeState)::Bool
     b = ws.bridge
     (b === nothing || !b.is_open) && return false
+    _shm_cmd_ring_free(b) >= (WORKER_SOLVE_CMD_COUNT + 1) || return false
     reg_val = 10.0^Float64(ws.reg_log10)
     noise_val = Float64(ws.noise_pct) / 100.0
+    view_id = worker_normalize_view(ws.task_id, ws.view_mode)
     ok = true
     ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
         Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_TASK, arg_i64 = Int64(ws.task_id),
@@ -275,12 +363,13 @@ function worker_send_solve!(ws::WorkerBridgeState)::Bool
     ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
         Strata.SHM_CMD_SET_PARAM;
         param_id = WPARAM_VIEW_MODE,
-        arg_i64 = Int64(ws.view_mode),
+        arg_i64 = Int64(view_id),
     ))
     ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
         Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
     ))
     if ok
+        ws.in_error = false
         ws.status_str = "Solving " * worker_task_name(ws.task_id) * "..."
     end
     return ok
@@ -296,6 +385,10 @@ function worker_poll!(ws::WorkerBridgeState)::Bool
     end
     updated = Strata.shm_acquire!(b)
     if updated
+        nlogs2 = Strata.shm_drain_logs!(b, ws.logs)
+        if nlogs2 > Int32(0) && ws.logs.count > Int32(0)
+            ws.last_log = Strata.log_get_line(ws.logs, Int(ws.logs.count))
+        end
         meta = Strata.shm_reader_meta(b)
         sc = Strata.shm_reader_scalars(b)
         copyto!(ws.scalars, 1, sc, 1, min(length(ws.scalars), length(sc)))
@@ -320,12 +413,17 @@ function worker_poll!(ws::WorkerBridgeState)::Bool
         ws.has_result = meta.tex_valid != Int32(0)
         st_code = ws.scalars[WSCAL_STATUS]
         if st_code < 0.0
-            ws.status_str = "Worker error: " * ws.last_log
+            ws.in_error = true
+            ws.status_str = isempty(ws.last_log) ? "Worker error" :
+                "Worker error: " * ws.last_log
         else
+            ws.in_error = false
             res_task = _safe_worker_task_id(ws.scalars[WSCAL_TASK])
             ws.status_str = worker_task_name(res_task) *
                 " done in " * string(round(ws.solve_time_ms; digits = 1)) * " ms"
         end
+    elseif nlogs > Int32(0) && ws.in_error && !isempty(ws.last_log)
+        ws.status_str = "Worker error: " * ws.last_log
     end
     return updated
 end
