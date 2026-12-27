@@ -3,8 +3,6 @@ using TOML
 
 const GUI_ROOT = normpath(joinpath(@__DIR__, ".."))
 const REPO_ROOT = normpath(joinpath(GUI_ROOT, "..", ".."))
-const CORE_PATH = replace(normpath(joinpath(REPO_ROOT, "lib", "MagnetostaticsCore")),
-    "\\" => "/")
 const APP_DISPLAY_NAME = "MagnetostaticsGUI"
 const APP_BUNDLE_ID = "io.github.henry2004y.magnetostaticsgui"
 const ICON_PNG_PATH = joinpath(GUI_ROOT, "assets", "icon.png")
@@ -42,17 +40,11 @@ function _platform_tag()::String
 end
 
 function _stage_app_copy!(dst_dir::String)
-    proj_src = joinpath(GUI_ROOT, "Project.toml")
-    proj_dst = joinpath(dst_dir, "Project.toml")
-    raw = read(proj_src, String)
-    rewritten = replace(
-        raw,
-        "MagnetostaticsCore = {path = \"../../lib/MagnetostaticsCore\"}" =>
-            "MagnetostaticsCore = {path = \"$(CORE_PATH)\"}",
+    cp(
+        joinpath(GUI_ROOT, "Project.toml"),
+        joinpath(dst_dir, "Project.toml");
+        force = true,
     )
-    parsed = TOML.parse(rewritten)
-    haskey(parsed, "sources") || error("Expected [sources] in Project.toml")
-    write(proj_dst, rewritten)
     cp(joinpath(GUI_ROOT, "src"), joinpath(dst_dir, "src"); force = true)
     open(joinpath(dst_dir, "LocalPreferences.toml"), "w") do io
         println(io, "[Strata]")

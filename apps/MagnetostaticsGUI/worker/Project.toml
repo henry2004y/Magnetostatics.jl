@@ -10,9 +10,6 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Strata = "7a3e8b12-4c91-4d5a-9b21-1f8e4a6d3c01"
 
-[sources]
-Magnetostatics = {path = "../../.."}
-
 [compat]
 LinearAlgebra = "1"
 Magnetostatics = "0.4"

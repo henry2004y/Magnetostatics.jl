@@ -39,6 +39,13 @@ julia --project=apps/MagnetostaticsGUI apps/MagnetostaticsGUI/run.jl --with-work
 
 ```julia
 using Pkg
+Pkg.Apps.add("MagnetostaticsGUI")
+```
+
+Or from a repository checkout:
+
+```julia
+using Pkg
 Pkg.Apps.develop(; path = "apps/MagnetostaticsGUI")
 ```
 
