@@ -273,6 +273,10 @@ end
             )
         end
         @test all(isnan, Magnetostatics._svdvals_2x2(@SMatrix [NaN 0.0; 0.0 1.0]))
+        sub2 = @SMatrix [1.0e-310 0.0; 0.0 1.0e-310]
+        got_sub2 = Magnetostatics._svdvals_2x2(sub2)
+        @test all(isfinite, got_sub2)
+        @test isapprox(got_sub2, SA[1.0e-310, 1.0e-310]; rtol = 1.0e-12)
         s2_alloc(M) = (
             Magnetostatics._svdvals_2x2(M); @allocated Magnetostatics._svdvals_2x2(M)
         )
@@ -301,6 +305,14 @@ end
                 @SMatrix [NaN 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
             )
         )
+        sub3 = @SMatrix [1.0e-310 0.0 0.0; 0.0 1.0e-310 0.0; 0.0 0.0 1.0e-310]
+        got_sub3 = Magnetostatics._svdvals_3x3(sub3)
+        @test all(isfinite, got_sub3)
+        @test isapprox(got_sub3, SA[1.0e-310, 1.0e-310, 1.0e-310]; rtol = 1.0e-12)
+        sub3_r2 = @SMatrix [1.0e-310 0.0 0.0; 0.0 2.0e-310 0.0; 0.0 0.0 0.0]
+        got_sub3_r2 = Magnetostatics._svdvals_3x3(sub3_r2)
+        @test all(isfinite, got_sub3_r2)
+        @test isapprox(got_sub3_r2, SA[2.0e-310, 1.0e-310, 0.0]; rtol = 1.0e-12)
         s3_alloc(M) = (
             Magnetostatics._svdvals_3x3(M); @allocated Magnetostatics._svdvals_3x3(M)
         )

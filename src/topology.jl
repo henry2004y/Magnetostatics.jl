@@ -90,11 +90,10 @@ end
     all(isfinite, M) || return SVector{2, Float64}(NaN, NaN)
     scale = max(abs(M[1, 1]), abs(M[2, 1]), abs(M[1, 2]), abs(M[2, 2]))
     scale == 0.0 && return SVector{2, Float64}(0.0, 0.0)
-    inv_s = inv(scale)
-    a = M[1, 1] * inv_s
-    b = M[1, 2] * inv_s
-    c = M[2, 1] * inv_s
-    d = M[2, 2] * inv_s
+    a = M[1, 1] / scale
+    b = M[1, 2] / scale
+    c = M[2, 1] / scale
+    d = M[2, 2] / scale
     e = 0.5 * (a + d)
     f = 0.5 * (a - d)
     g = 0.5 * (b + c)
@@ -142,7 +141,7 @@ end
     all(isfinite, M) || return SVector{3, Float64}(NaN, NaN, NaN)
     scale = maximum(abs, M)
     scale == 0.0 && return SVector{3, Float64}(0.0, 0.0, 0.0)
-    w1, w2, w3, _, _, _ = _jacobi_svd_3x3(M * inv(scale))
+    w1, w2, w3, _, _, _ = _jacobi_svd_3x3(M / scale)
     s1 = norm(w1)
     s2 = norm(w2)
     s3 = norm(w3)
@@ -220,9 +219,9 @@ end
         J::SMatrix{3, 3, Float64, 9}, sv::SVector{3, Float64}, f::SVector{3, Float64}
     )
     sv[3] > 1.0e-10 * sv[1] && return -(J \ f)
-    inv_s1 = inv(sv[1])
-    w1, w2, w3, v1, v2, v3 = _jacobi_svd_3x3(J * inv_s1)
-    g = f * inv_s1
+    s1 = sv[1]
+    w1, w2, w3, v1, v2, v3 = _jacobi_svd_3x3(J / s1)
+    g = f / s1
     c2 = 1.0e-16
     step = zero(SVector{3, Float64})
     d1 = dot(w1, w1)
