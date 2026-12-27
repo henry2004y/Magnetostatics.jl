@@ -2,7 +2,11 @@
 
 ## Tokamak Coils
 
-<WasmMakieDemo name="tokamak_solovev" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="tokamak_solovev" />
+</ClientOnly>
+```
 
 Magnetic field from a Tokamak topology consisting of ``N`` toroidal field coils and a plasma current. The total field is the sum of contributions from all coils and the plasma ring:
 ```math

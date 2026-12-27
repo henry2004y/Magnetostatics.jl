@@ -22,7 +22,11 @@ println("B at $r: $B [T]")
 
 ## Interactive Demo
 
-<WasmMakieDemo name="dipole" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="dipole" />
+</ClientOnly>
+```
 
 Visualizing the field in the xz-plane:
 

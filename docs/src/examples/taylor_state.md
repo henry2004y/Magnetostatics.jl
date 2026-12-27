@@ -15,7 +15,11 @@ This configuration is the foundational model for:
 
 ## Interactive Demo
 
-<WasmMakieDemo name="taylor_state" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="taylor_state" />
+</ClientOnly>
+```
 
 ## Basic Usage
 

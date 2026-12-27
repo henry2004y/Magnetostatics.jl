@@ -4,7 +4,11 @@ Various current sheet models used in space physics and plasma physics.
 
 ## Interactive Demo
 
-<WasmMakieDemo name="current_sheet" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="current_sheet" />
+</ClientOnly>
+```
 
 ## [Harris Sheet](@id harris_sheet_example)
 

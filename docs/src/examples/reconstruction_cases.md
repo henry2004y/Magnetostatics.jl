@@ -24,7 +24,11 @@ and this example does not reconstruct a global multiply connected exterior.
 
 ## Interactive Preview: Aperture & Hidden Topology
 
-<WasmMakieDemo name="reconstruction_preview" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="reconstruction_preview" />
+</ClientOnly>
+```
 
 ## Problems and measurements
 

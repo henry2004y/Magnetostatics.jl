@@ -9,7 +9,11 @@ The total magnetic field is represented as the linear superposition of four dist
 
 ## Interactive Demo
 
-<WasmMakieDemo name="magnetosphere" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="magnetosphere" />
+</ClientOnly>
+```
 
 ## 1. The Internal Field: The Planetary Dipole
 

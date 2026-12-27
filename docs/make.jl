@@ -19,20 +19,23 @@ makedocs(;
     authors = "Hongyang Zhou <hyzhou@umich.edu> and contributors",
     repo = "https://github.com/henry2004y/Magnetostatics.jl",
     format = DocumenterVitepress.MarkdownVitepress(
-        repo = "https://github.com/henry2004y/Magnetostatics.jl",
+        repo = "github.com/henry2004y/Magnetostatics.jl",
         devbranch = "main",
-        devurl = "dev"
+        devurl = "dev",
     ),
     pages = [
         "Home" => "index.md",
-        "Forward Methods" => "forward.md",
-        "Inverse Methods" => [
-            "Choosing a Method" => "inverse/index.md",
-            "Axisymmetric Reconstruction" => "inverse/axisymmetric.md",
-            "3D Reconstruction" => "inverse/three_dimensional.md",
-            "Spacecraft Grad-Shafranov" => "inverse/grad_shafranov.md",
+        "Methods" => [
+            "Forward Methods" => "forward.md",
+            "Field Geometry & Diagnostics" => "examples/magnetic_geometry.md",
+            "Inverse Methods" => [
+                "Choosing a Method" => "inverse/index.md",
+                "Axisymmetric Reconstruction" => "inverse/axisymmetric.md",
+                "3D Reconstruction" => "inverse/three_dimensional.md",
+                "Spacecraft Grad-Shafranov" => "inverse/grad_shafranov.md",
+            ],
         ],
-        "Forward Examples" => [
+        "Examples" => [
             "Sources and Geometry" => [
                 "Magnetic Dipole" => "examples/dipole.md",
                 "Current Loop" => "examples/current_loop.md",
@@ -57,14 +60,14 @@ makedocs(;
                 "FFT Solver" => "examples/fft.md",
                 "Poisson Solver" => "examples/poisson.md",
             ],
+            "Inverse Reconstruction" => [
+                "3D Field Reconstruction" => "examples/reconstruction3d.md",
+                "Reconstruction Cases" => "examples/reconstruction_cases.md",
+                "Uncertainty and Hidden Topology" =>
+                    "examples/reconstruction_uncertainty.md",
+                "Spacecraft GSR" => "examples/grad_shafranov.md",
+            ],
         ],
-        "Inverse Examples" => [
-            "3D Field Reconstruction" => "examples/reconstruction3d.md",
-            "Reconstruction Cases" => "examples/reconstruction_cases.md",
-            "Uncertainty and Hidden Topology" => "examples/reconstruction_uncertainty.md",
-            "Spacecraft GSR" => "examples/grad_shafranov.md",
-        ],
-        "Field Geometry and Diagnostics" => "examples/magnetic_geometry.md",
         "API Reference" => "api.md",
     ],
     warnonly = [:missing_docs, :linkcheck],

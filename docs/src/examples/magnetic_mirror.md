@@ -20,7 +20,11 @@ println("B at center: $B [T]")
 
 ## Interactive Demo
 
-<WasmMakieDemo name="magnetic_mirror" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="magnetic_mirror" />
+</ClientOnly>
+```
 
 Visualizing the field in the xz-plane:
 
