@@ -1,9 +1,21 @@
 using Documenter, DocumenterVitepress
 using Magnetostatics
 
+const DOCTEST_ONLY = "doctest" in ARGS
+const FORCE_REBUILD = get(ENV, "DOCS_FORCE_REBUILD", "false") == "true"
+
+if !DOCTEST_ONLY
+    include(joinpath(@__DIR__, "wasm", "build_all.jl"))
+    WasmDemos.build_all_wasm(
+        joinpath(@__DIR__, "src", "wasm_dist");
+        force = FORCE_REBUILD,
+    )
+end
+
 makedocs(;
     sitename = "Magnetostatics.jl",
     modules = [Magnetostatics, Magnetostatics.MagnetostaticsCore],
+    doctest = DOCTEST_ONLY ? :only : true,
     authors = "Hongyang Zhou <hyzhou@umich.edu> and contributors",
     repo = "https://github.com/henry2004y/Magnetostatics.jl",
     format = DocumenterVitepress.MarkdownVitepress(
@@ -58,10 +70,12 @@ makedocs(;
     warnonly = [:missing_docs, :linkcheck],
 )
 
-DocumenterVitepress.deploydocs(;
-    repo = "github.com/henry2004y/Magnetostatics.jl",
-    target = "build",
-    devbranch = "main",
-    branch = "gh-pages",
-    push_preview = true
-)
+if !DOCTEST_ONLY
+    DocumenterVitepress.deploydocs(;
+        repo = "github.com/henry2004y/Magnetostatics.jl",
+        target = "build",
+        devbranch = "main",
+        branch = "gh-pages",
+        push_preview = true
+    )
+end

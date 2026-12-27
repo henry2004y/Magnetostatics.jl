@@ -1,4 +1,5 @@
 docs/build/
+docs/src/wasm_dist/
 Manifest.toml
 docs/node_modules/
 scratch/

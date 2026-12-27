@@ -2,6 +2,8 @@
 
 ## Tokamak Coils
 
+<WasmMakieDemo name="tokamak_solovev" />
+
 Magnetic field from a Tokamak topology consisting of ``N`` toroidal field coils and a plasma current. The total field is the sum of contributions from all coils and the plasma ring:
 ```math
 \mathbf{B}(\mathbf{r}) = \sum_{i=1}^N \mathbf{B}_{\text{coil}, i}(\mathbf{r}) + \mathbf{B}_{\text{plasma}}(\mathbf{r})

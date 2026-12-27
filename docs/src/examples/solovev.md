@@ -17,6 +17,10 @@ The magnetic field components in cylindrical coordinates ``(R, \phi, Z)`` are:
 B_R = -\frac{1}{R} \frac{\partial \psi}{\partial Z}, \quad B_\phi = \frac{R_0 B_0}{R}, \quad B_Z = \frac{1}{R} \frac{\partial \psi}{\partial R}
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="tokamak_solovev" />
+
 ## Basic Usage
 
 ```@example solovev

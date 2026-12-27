@@ -45,6 +45,13 @@ jobs:
       - name: Load Julia packages from cache
         id: julia-cache
         uses: julia-actions/cache@v3
+      - name: Cache compiled WasmGC demos
+        uses: actions/cache@v6
+        with:
+          path: docs/src/wasm_dist
+          key: ${{ runner.os }}-wasm-demos-${{ hashFiles('docs/wasm/**', 'docs/Project.toml', 'src/**', 'lib/MagnetostaticsCore/src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-wasm-demos-
       - name: Build and deploy docs
         uses: julia-actions/julia-docdeploy@v1
         env:
@@ -53,6 +60,7 @@ jobs:
           GKSwstype: "100" # for Plots.jl plots (if you have them)
           JULIA_DEBUG: "Documenter"
           DATADEPS_ALWAYS_ACCEPT: true
+          DOCS_FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Save Julia depot cache on cancel or failure
         id: julia-cache-save
         if: cancelled() || failure()

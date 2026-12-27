@@ -14,6 +14,10 @@ where ``\phi \in [0, 2\pi)``.
 
 The trefoil knot is the simplest non-trivial knot, and it can be represented as a ``(2, 3)`` torus knot.
 
+## Interactive Demo
+
+<WasmMakieDemo name="trefoil_knot" />
+
 In `Magnetostatics.jl`, the magnetic field of a trefoil knot is calculated by discretizing the knot into a series of straight wire segments and applying the Biot-Savart law to each segment.
 
 ```@example trefoil

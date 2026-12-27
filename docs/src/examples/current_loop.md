@@ -30,6 +30,10 @@ B = getB_loop(r, loop)
 println("B at (0,0,0.5): $B [T]")
 ```
 
+## Interactive Demo
+
+<WasmMakieDemo name="current_loop" />
+
 Visualizing the field in the xz-plane:
 
 ```@example loop
