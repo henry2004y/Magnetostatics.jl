@@ -19,7 +19,31 @@ using Test
                 p2; preset_id = Int32(5), sidebar_tab = Int32(4), show_slice = false,
             )
             @test isfile(p2) && filesize(p2) > 1000
+
+            p3 = joinpath(tmp, "light_mode.png")
+            @test render_screenshot(
+                p3; preset_id = Int32(1), theme_preset = MagnetostaticsGUI.THEME_LIGHT,
+            )
+            @test isfile(p3) && filesize(p3) > 1000
         end
+    end
+
+    @testset "SDF font atlas and theme tokens" begin
+        atlas = MagnetostaticsGUI._load_gui_atlas()
+        @test atlas.loaded
+
+        ui = UIContext(atlas, InputState())
+        app_light = AppState(; theme_preset = MagnetostaticsGUI.THEME_LIGHT)
+        MagnetostaticsGUI._apply_theme_and_density!(ui, app_light)
+        lt = light_theme()
+        @test ui.theme.text == lt.text
+        @test ui.tokens.surface_overlay == theme_tokens(lt).surface_overlay
+
+        app_dark = AppState(; theme_preset = MagnetostaticsGUI.THEME_DARK)
+        MagnetostaticsGUI._apply_theme_and_density!(ui, app_dark)
+        dt = dark_theme()
+        @test ui.theme.text == dt.text
+        @test ui.tokens.surface_overlay == theme_tokens(dt).surface_overlay
     end
 
     @testset "Physics and topology diagnostics" begin
