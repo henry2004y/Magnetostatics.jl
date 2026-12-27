@@ -20,7 +20,11 @@ where ``r_0`` is the source-surface radius where the field is purely radial and 
 
 ## Interactive Demo
 
-<WasmMakieDemo name="parker_spiral" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="parker_spiral" />
+</ClientOnly>
+```
 
 ## Basic Usage
 

@@ -16,7 +16,11 @@ The trefoil knot is the simplest non-trivial knot, and it can be represented as 
 
 ## Interactive Demo
 
-<WasmMakieDemo name="trefoil_knot" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="trefoil_knot" />
+</ClientOnly>
+```
 
 In `Magnetostatics.jl`, the magnetic field of a trefoil knot is calculated by discretizing the knot into a series of straight wire segments and applying the Biot-Savart law to each segment.
 

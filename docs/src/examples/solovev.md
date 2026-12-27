@@ -19,7 +19,11 @@ B_R = -\frac{1}{R} \frac{\partial \psi}{\partial Z}, \quad B_\phi = \frac{R_0 B_
 
 ## Interactive Demo
 
-<WasmMakieDemo name="tokamak_solovev" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="tokamak_solovev" />
+</ClientOnly>
+```
 
 ## Basic Usage
 

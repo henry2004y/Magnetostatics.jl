@@ -30,7 +30,11 @@ println("B at $r: $B [T]")
 
 ## Interactive Demo
 
-<WasmMakieDemo name="biot_savart" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="biot_savart" />
+</ClientOnly>
+```
 
 Visualizing the result:
 

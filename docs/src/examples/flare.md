@@ -48,7 +48,11 @@ where contours of $\psi$ represent poloidal magnetic field lines.
 
 ## Interactive Demo
 
-<WasmMakieDemo name="flare" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="flare" />
+</ClientOnly>
+```
 
 ## Basic Setup
 

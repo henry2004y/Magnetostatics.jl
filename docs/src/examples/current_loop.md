@@ -32,7 +32,11 @@ println("B at (0,0,0.5): $B [T]")
 
 ## Interactive Demo
 
-<WasmMakieDemo name="current_loop" />
+```@raw html
+<ClientOnly>
+  <WasmMakieDemo name="current_loop" />
+</ClientOnly>
+```
 
 Visualizing the field in the xz-plane:
 
