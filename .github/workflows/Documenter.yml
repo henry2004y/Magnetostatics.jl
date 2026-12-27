@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: docs/src/wasm_dist
-          key: ${{ runner.os }}-wasm-demos-${{ hashFiles('docs/wasm/**', 'docs/Project.toml', 'src/topology.jl', 'src/solvers/analytical/**') }}
+          key: ${{ runner.os }}-wasm-demos-${{ hashFiles('docs/wasm/**', 'docs/Project.toml', 'src/**', 'lib/MagnetostaticsCore/src/**') }}
           restore-keys: |
             ${{ runner.os }}-wasm-demos-
       - name: Build and deploy docs

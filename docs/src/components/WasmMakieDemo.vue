@@ -75,7 +75,6 @@ import {
   canvas2d_frame_presenter,
   canvas2d_imports,
   canvas2d_load_fonts,
-  canvas2d_setup_hidpi,
 } from '../wasm_dist/wasmmakie-glue.js'
 
 interface CameraSpec {
@@ -145,7 +144,6 @@ let meta: DemoMeta | null = null
 let az = 230.0
 let el = 22.5
 let zoom = 100.0
-let dpr = 1
 let presenter: ReturnType<typeof canvas2d_frame_presenter> | null = null
 let renderFn: ((...args: number[]) => void) | null = null
 let rafId: number | null = null
@@ -160,27 +158,14 @@ function formatVal(ctl: ControlSpec): string {
   return ctl.unit ? `${num} ${ctl.unit}` : num
 }
 
-function ensureHiDpi(canvas: HTMLCanvasElement, width: number, height: number): void {
-  const currentDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1
-  const expectedW = Math.max(1, Math.round(width * currentDpr))
-  const expectedH = Math.max(1, Math.round(height * currentDpr))
-  if (dpr !== currentDpr || canvas.width !== expectedW || canvas.height !== expectedH) {
-    dpr = canvas2d_setup_hidpi(canvas, width, height, currentDpr)
-  }
-}
-
 function syncBackBuffer(): HTMLCanvasElement | OffscreenCanvas | null {
   if (!presenter || !meta) return null
-  if (canvasRef.value) {
-    ensureHiDpi(canvasRef.value, meta.width, meta.height)
-  }
   const target = presenter.target as HTMLCanvasElement | OffscreenCanvas
   const ctx = target.getContext('2d') as
     | CanvasRenderingContext2D
     | OffscreenCanvasRenderingContext2D
     | null
   if (ctx) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, meta.width, meta.height)
   }
   return target
@@ -302,9 +287,7 @@ function onWheel(e: WheelEvent) {
 }
 
 function onResize() {
-  if (!meta || !canvasRef.value) return
-  const currentDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1
-  if (currentDpr !== dpr) {
+  if (meta && presenter) {
     scheduleDraw()
   }
 }
@@ -354,7 +337,8 @@ onMounted(async () => {
       }
     }
 
-    dpr = canvas2d_setup_hidpi(canvas, loadedMeta.width, loadedMeta.height)
+    canvas.width = loadedMeta.width
+    canvas.height = loadedMeta.height
     presenter = canvas2d_frame_presenter(canvas)
 
     const [wasmResp, fontsResp] = await Promise.all([

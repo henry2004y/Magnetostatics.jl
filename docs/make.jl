@@ -15,6 +15,7 @@ end
 makedocs(;
     sitename = "Magnetostatics.jl",
     modules = [Magnetostatics, Magnetostatics.MagnetostaticsCore],
+    doctest = DOCTEST_ONLY ? :only : true,
     authors = "Hongyang Zhou <hyzhou@umich.edu> and contributors",
     repo = "https://github.com/henry2004y/Magnetostatics.jl",
     format = DocumenterVitepress.MarkdownVitepress(
@@ -69,10 +70,12 @@ makedocs(;
     warnonly = [:missing_docs, :linkcheck],
 )
 
-DocumenterVitepress.deploydocs(;
-    repo = "github.com/henry2004y/Magnetostatics.jl",
-    target = "build",
-    devbranch = "main",
-    branch = "gh-pages",
-    push_preview = true
-)
+if !DOCTEST_ONLY
+    DocumenterVitepress.deploydocs(;
+        repo = "github.com/henry2004y/Magnetostatics.jl",
+        target = "build",
+        devbranch = "main",
+        branch = "gh-pages",
+        push_preview = true
+    )
+end

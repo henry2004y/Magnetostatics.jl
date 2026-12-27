@@ -17,7 +17,7 @@ const SPEC = DemoSpec(
         slider_spec("tilt_deg", "Dipole Tilt", -45.0, 45.0, 1.0, 0.0; unit = "°"),
         slider_spec("l_shell", "Shell Radius L", 1.5, 4.0, 0.1, 2.5; decimals = 1),
         slider_spec("n_planes", "Azimuth Planes", 4.0, 12.0, 1.0, 8.0),
-        toggle_spec("color_bmag", "Color by log₁₀|B|", true; group = "style"),
+        toggle_spec("color_bmag", "Color by log₁₀|B|", true),
     ],
     PresetSpec[
         PresetSpec(

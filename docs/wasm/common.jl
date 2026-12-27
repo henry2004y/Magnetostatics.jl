@@ -5,6 +5,7 @@ using Magnetostatics
 using SHA: sha256, bytes2hex
 using StaticArrays: SVector, SA
 import WasmMakie
+import WasmTarget
 
 export CameraSpec, ControlSpec, PresetSpec, DemoSpec
 export slider_spec, toggle_spec, spec_to_json
@@ -446,12 +447,46 @@ function _files_sha256(paths::Vector{String}; extra::String = "")::String
     return bytes2hex(sha256(take!(ctx_buf)))
 end
 
+function _collect_jl_files(dir::String)::Vector{String}
+    isdir(dir) || return String[]
+    files = String[]
+    for (root, _, names) in walkdir(dir)
+        for name in names
+            endswith(name, ".jl") && push!(files, joinpath(root, name))
+        end
+    end
+    sort!(files)
+    return files
+end
+
+function _package_fingerprint()::Tuple{Vector{String}, String}
+    repo_root = normpath(joinpath(@__DIR__, "..", ".."))
+    pkg_sources = vcat(
+        _collect_jl_files(joinpath(repo_root, "src")),
+        _collect_jl_files(joinpath(repo_root, "lib", "MagnetostaticsCore", "src")),
+    )
+    ver_str = string(
+        "julia=", VERSION,
+        ";WasmMakie=", Base.pkgversion(WasmMakie),
+        ";WasmTarget=", Base.pkgversion(WasmTarget),
+        ";Magnetostatics=", Base.pkgversion(Magnetostatics),
+        ";MagnetostaticsCore=", Base.pkgversion(Magnetostatics.MagnetostaticsCore),
+        ";",
+    )
+    return pkg_sources, ver_str
+end
+
 function write_shared_assets(out_dir::AbstractString; force::Bool = false)::Nothing
     mkpath(out_dir)
     glue_path = joinpath(out_dir, "wasmmakie-glue.js")
     fonts_path = joinpath(out_dir, "wasmmakie-fonts.json")
     hash_path = joinpath(out_dir, "shared.sha256")
-    ver_str = string(Base.pkgversion(WasmMakie))
+    ver_str = string(
+        "julia=", VERSION,
+        ";WasmMakie=", Base.pkgversion(WasmMakie),
+        ";WasmTarget=", Base.pkgversion(WasmTarget),
+        ";",
+    )
     current_hash = _files_sha256([@__FILE__]; extra = ver_str)
     is_cached = !force && isfile(glue_path) && isfile(fonts_path) &&
         isfile(hash_path) && read(hash_path, String) == current_hash
@@ -475,8 +510,8 @@ function build_demo!(
     wasm_path = joinpath(out_dir, "$(spec.name).wasm")
     meta_path = joinpath(out_dir, "$(spec.name).meta.json")
     hash_path = joinpath(out_dir, "$(spec.name).sha256")
-    all_sources = unique(vcat([@__FILE__], source_files))
-    ver_str = string(Base.pkgversion(WasmMakie))
+    pkg_sources, ver_str = _package_fingerprint()
+    all_sources = unique(vcat([@__FILE__], source_files, pkg_sources))
     current_hash = _files_sha256(all_sources; extra = ver_str * spec_to_json(spec))
     is_cached = !force && isfile(wasm_path) && isfile(meta_path) &&
         isfile(hash_path) && read(hash_path, String) == current_hash

@@ -96,13 +96,17 @@ function build_figure(
 
     ax2 = WasmMakie.Axis(
         fig[1, 2];
-        title = "Midplane Bz(R) & Axial BR(Z)",
+        title = "Midplane Bz(R), Bφ(R) & Axial BR(Z)",
         xlabel = "Coordinate [m]",
         ylabel = "Field [mT]",
     )
     rline = collect(range(0.2, 1.45; length = 100))
     bz_mid = Float64[flare(SA[r, 0.0, 0.0])[3] * 1.0e3 for r in rline]
+    bphi_mid = Float64[flare(SA[r, 0.0, 0.0])[2] * 1.0e3 for r in rline]
     WasmMakie.lines!(ax2, rline, bz_mid; color = :crimson, linewidth = 2.0, label = "Bz(R, 0)")
+    WasmMakie.lines!(
+        ax2, rline, bphi_mid; color = :seagreen, linewidth = 2.0, label = "Bφ(R, 0)",
+    )
     zline = collect(range(-0.6, 0.6; length = 100))
     br_ax = Float64[flare(SA[0.75, 0.0, z])[1] * 1.0e3 for z in zline]
     WasmMakie.lines!(ax2, zline, br_ax; color = :navy, linewidth = 2.0, label = "BR(0.75, Z)")
@@ -126,10 +130,16 @@ function verify_native()
         flare, (0.85, 0.05); bounds = (0.3, 1.5, -0.5, 0.5),
     )
     @assert res.status === :converged && res.kind === :X_point
+    flare_g = FLARECoils(; B_guide = 0.05)
+    @assert flare_g(SA[0.75, 0.0, 0.0])[2] > 0.04
     fig = build_figure(45.0, 12.0, 0.0, 0.0)
+    fig_g = build_figure(45.0, 12.0, 15.0, 0.05)
     rec = WasmMakie.RecordingCtx(; canvas_w = fig.width, canvas_h = fig.height)
     WasmMakie.render!(fig, rec)
+    rec_g = WasmMakie.RecordingCtx(; canvas_w = fig_g.width, canvas_h = fig_g.height)
+    WasmMakie.render!(fig_g, rec_g)
     @assert length(rec.commands) > 40
+    @assert length(rec_g.commands) > 40
     return nothing
 end
 

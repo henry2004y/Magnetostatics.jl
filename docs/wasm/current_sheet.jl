@@ -42,9 +42,9 @@ const SPEC = DemoSpec(
         x::Float64, z::Float64, L::Float64, eps::Float64, asym::Float64,
     )
     if eps > 1.0e-3
-        return -L * log(cosh(z / L) + eps * cos(x / L)) + asym * z
+        return -L * log(cosh(z / L) + eps * cos(x / L)) - asym * z
     end
-    return -L * log(cosh(z / L)) + asym * z
+    return -L * log(cosh(z / L)) - asym * z
 end
 
 @inline function _sheet_bx_jy(
@@ -54,7 +54,7 @@ end
     if eps > 1.0e-3
         denom = cosh(u) + eps
         bx = sinh(u) / denom + asym
-        jy = (1.0 + eps * cosh(u)) / (L * denom * denom)
+        jy = (1.0 - eps * eps) / (L * denom * denom)
         return bx, jy
     end
     t = tanh(u)
@@ -149,6 +149,17 @@ function verify_native()
     fad = FadeevIsland(1.0, 0.8, 0.8, 0.35)
     res_x = locate_magnetic_null(fad, SA[0.05, 0.0, 0.04])
     @assert res_x.status === :converged
+    dz = 1.0e-6
+    z0 = 0.2
+    for eps_val in (0.0, 0.3)
+        dpsi = -(
+            _sheet_psi(0.0, z0 + dz, 0.8, eps_val, 0.45) -
+            _sheet_psi(0.0, z0 - dz, 0.8, eps_val, 0.45)
+        ) / (2.0 * dz)
+        @assert isapprox(dpsi, _sheet_bx_jy(z0, 0.8, eps_val, 0.45)[1]; atol = 1.0e-7)
+    end
+    jy_ref = current_density(fad, SA[0.0, 0.0, z0])[2] * Magnetostatics.μ₀
+    @assert isapprox(_sheet_bx_jy(z0, 0.8, 0.35, 0.0)[2], jy_ref; rtol = 1.0e-12)
     fig = build_figure(0.35, 0.8, 0.0, 0.0)
     rec = WasmMakie.RecordingCtx(; canvas_w = fig.width, canvas_h = fig.height)
     WasmMakie.render!(fig, rec)
