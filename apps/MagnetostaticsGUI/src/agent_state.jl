@@ -52,11 +52,51 @@ function McpConn()
     )
 end
 
+mutable struct HandoffState
+    active::Bool
+    phase::Int32
+    ep::IOPollEndpoint
+    port::UInt16
+    out_path::String
+    tx_buf::Vector{UInt8}
+    tx_offset::Int
+    rx_buf::Vector{UInt8}
+    deadline_ns::UInt64
+end
+
+function HandoffState()
+    return HandoffState(
+        false,
+        Int32(0),
+        IOPollEndpoint(; rx_capacity = 65536),
+        UInt16(0),
+        "",
+        UInt8[],
+        0,
+        UInt8[],
+        UInt64(0),
+    )
+end
+
+function handoff_reset!(hs::HandoffState)::Nothing
+    io_close!(hs.ep)
+    hs.active = false
+    hs.phase = Int32(0)
+    hs.port = UInt16(0)
+    hs.out_path = ""
+    empty!(hs.tx_buf)
+    hs.tx_offset = 0
+    empty!(hs.rx_buf)
+    hs.deadline_ns = UInt64(0)
+    return nothing
+end
+
 mutable struct McpServer
     listener::IOPollEndpoint
     conns::Vector{McpConn}
     port::UInt16
     active::Bool
+    in_poll::Bool
     require_auth::Bool
     token::String
     session_id::String
@@ -156,6 +196,7 @@ function McpServer(; config_dir::String = _default_agent_config_dir())
         conns,
         UInt16(0),
         false,
+        false,
         true,
         "",
         "",
@@ -178,29 +219,49 @@ function _ensure_dir(dir::String)::Bool
     isdir(dir) && return true
     return try
         mkpath(dir)
+        if !Sys.iswindows()
+            try
+                chmod(dir, 0o700)
+            catch
+            end
+        end
         isdir(dir)
     catch
         false
     end
 end
 
-function save_agent_token!(config_dir::String, token::String)::Bool
-    _ensure_dir(config_dir) || return false
-    tok_path = joinpath(config_dir, "agent_token")
+function _write_private_atomic!(
+        dir::String, target_path::String, content::String,
+    )::Bool
+    _ensure_dir(dir) || return false
+    tmp_path = ""
     return try
-        open(tok_path, "w") do io
-            write(io, token)
+        tmp_path, io = mktemp(dir; cleanup = false)
+        try
+            write(io, content)
+        finally
+            close(io)
         end
         if !Sys.iswindows()
+            chmod(tmp_path, 0o600)
+        end
+        mv(tmp_path, target_path; force = true)
+        true
+    catch
+        if !isempty(tmp_path) && isfile(tmp_path)
             try
-                chmod(tok_path, 0o600)
+                rm(tmp_path; force = true)
             catch
             end
         end
-        true
-    catch
         false
     end
+end
+
+function save_agent_token!(config_dir::String, token::String)::Bool
+    tok_path = joinpath(config_dir, "agent_token")
+    return _write_private_atomic!(config_dir, tok_path, token)
 end
 
 function load_or_create_agent_token(config_dir::String)::String
@@ -215,8 +276,7 @@ function load_or_create_agent_token(config_dir::String)::String
     end
     tok = _generate_secret_hex()
     isempty(tok) && return ""
-    save_agent_token!(config_dir, tok)
-    return tok
+    return save_agent_token!(config_dir, tok) ? tok : ""
 end
 
 function _acquire_discovery_lock(config_dir::String)::String
@@ -263,11 +323,6 @@ function _write_agent_discovery!(srv::McpServer)::Bool
     lock_dir = _acquire_discovery_lock(srv.config_dir)
     isempty(lock_dir) && return false
     dpath = joinpath(srv.config_dir, "agent.json")
-    tmp_path = joinpath(
-        srv.config_dir,
-        "agent.json." * string(getpid()) * "." * string(srv.port) * "." *
-            srv.owner_id * ".tmp",
-    )
     url = "http://127.0.0.1:" * string(srv.port) * "/mcp"
     obj = j_obj(
         "pid" => j_int(Int64(getpid())),
@@ -278,30 +333,9 @@ function _write_agent_discovery!(srv::McpServer)::Bool
         "token" => j_str(srv.require_auth ? srv.token : ""),
     )
     return try
-        io = open(tmp_path, "w")
-        try
-            write(io, json_string(obj))
-            write(io, UInt8('\n'))
-        finally
-            close(io)
-        end
-        if !Sys.iswindows()
-            try
-                chmod(tmp_path, 0o600)
-            catch
-            end
-        end
-        mv(tmp_path, dpath; force = true)
-        srv.discovery_path = dpath
-        true
-    catch
-        if isfile(tmp_path)
-            try
-                rm(tmp_path; force = true)
-            catch
-            end
-        end
-        false
+        ok = _write_private_atomic!(srv.config_dir, dpath, json_string(obj) * "\n")
+        ok && (srv.discovery_path = dpath)
+        ok
     finally
         _release_discovery_lock!(lock_dir)
     end
@@ -339,30 +373,4 @@ function _remove_agent_discovery!(srv::McpServer)::Nothing
     end
     srv.discovery_path = ""
     return nothing
-end
-
-macro _caught_error_msg(err)
-    return quote
-        let _e = $(esc(err))
-            if _e isa Base.IOError
-                _e.msg
-            elseif _e isa SystemError
-                _e.prefix
-            elseif _e isa ArgumentError
-                _m = _e.msg
-                _m isa String ? _m : "Invalid argument"
-            elseif _e isa InexactError
-                "Numeric value out of range"
-            elseif _e isa DomainError
-                "Numeric domain error"
-            elseif _e isa BoundsError
-                "Index out of bounds"
-            elseif _e isa ErrorException
-                _m = _e.msg
-                _m isa String ? _m : "Internal tool error"
-            else
-                "Internal tool error"
-            end
-        end
-    end
 end

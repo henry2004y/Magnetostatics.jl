@@ -490,7 +490,7 @@ using Test
                             while time() - t1 < 2.0
                                 nr = Strata.io_poll_read!(cli; timeout_ms = Int32(10))
                                 nr > 0 && append!(buf, cli.rx_buf[1:nr])
-                                s = String(buf)
+                                s = String(copy(buf))
                                 if occursin("\r\n\r\n", s) && occursin("set_field", s)
                                     got_req[] = s
                                     break
@@ -615,7 +615,7 @@ using Test
                             while time() - t1 < 2.0
                                 nr = Strata.io_poll_read!(cli; timeout_ms = Int32(10))
                                 nr > 0 && append!(buf, cli.rx_buf[1:nr])
-                                occursin("\r\n\r\n", String(buf)) && break
+                                occursin("\r\n\r\n", String(copy(buf))) && break
                                 nr < 0 && break
                             end
                             rb = "{\"jsonrpc\":\"2.0\",\"id\":1," *
@@ -659,6 +659,159 @@ using Test
             found_dead, _, _ = MagnetostaticsGUI._read_live_agent_discovery(dead_dir)
             if !Strata._shm_pid_alive(dead_pid)
                 @test !found_dead
+            end
+
+            # manage_sources(add, enabled=false) keeps new source disabled
+            app_dis = AppState(; preset_id = Int32(1))
+            b_before = eval_b(app_dis.scene, Vec3(0.0, 0.0, 0.0))
+            err_dis, _ = dispatch_agent_tool!(
+                app_dis, "manage_sources",
+                MagnetostaticsGUI.j_obj(
+                    "action" => MagnetostaticsGUI.j_str("add"),
+                    "kind" => MagnetostaticsGUI.j_str("Uniform"),
+                    "current" => MagnetostaticsGUI.j_num(1.0),
+                    "enabled" => MagnetostaticsGUI.j_bool(false),
+                ),
+            )
+            @test !err_dis
+            @test length(app_dis.scene.sources) == 2
+            @test !app_dis.scene.sources[2].enabled
+            b_after = eval_b(app_dis.scene, Vec3(0.0, 0.0, 0.0))
+            @test MagnetostaticsGUI.vnorm(b_after - b_before) < 1.0e-12
+
+            # Private atomic token & discovery writes leave no temp files
+            sec_dir = joinpath(tmp, "sec_cfg")
+            @test MagnetostaticsGUI.save_agent_token!(sec_dir, "0123456789abcdef")
+            tok_f = joinpath(sec_dir, "agent_token")
+            @test isfile(tok_f)
+            @test readdir(sec_dir) == String["agent_token"]
+            sec_srv = McpServer(; config_dir = sec_dir)
+            sec_srv.active = true
+            sec_srv.port = UInt16(47399)
+            sec_srv.owner_id = "inst1"
+            sec_srv.token = "0123456789abcdef"
+            @test MagnetostaticsGUI._write_agent_discovery!(sec_srv)
+            disc_f = joinpath(sec_dir, "agent.json")
+            @test isfile(disc_f)
+            @test sort!(readdir(sec_dir)) == String["agent.json", "agent_token"]
+            if !Sys.iswindows()
+                @test (filemode(tok_f) & 0o777) == 0o600
+                @test (filemode(disc_f) & 0o777) == 0o600
+            end
+
+            # Non-blocking GUI handoff completes via poll_testparticle_handoff!
+            tp_nb = joinpath(tmp, "tp_nb")
+            mkpath(tp_nb)
+            mock_nb = Strata.IOPollEndpoint(; rx_capacity = 256)
+            @test Strata.io_listen_tcp!(
+                mock_nb; host = "127.0.0.1", port = UInt16(0), backlog = Int32(4),
+            )
+            nb_port = Strata.io_local_port(mock_nb)
+            write(
+                joinpath(tp_nb, "agent.json"),
+                MagnetostaticsGUI.json_string(MagnetostaticsGUI.j_obj(
+                    "port" => MagnetostaticsGUI.j_int(Int64(nb_port)),
+                    "require_auth" => MagnetostaticsGUI.j_bool(false),
+                )),
+            )
+            nb_task = @async begin
+                t0 = time()
+                while time() - t0 < 5.0
+                    if Strata.io_has_pending_accept(mock_nb)
+                        cli = Strata.IOPollEndpoint(; rx_capacity = 65536)
+                        if Strata.io_accept_tcp!(mock_nb, cli)
+                            t1 = time()
+                            buf = UInt8[]
+                            while time() - t1 < 2.0
+                                nr = Strata.io_poll_read!(cli; timeout_ms = Int32(10))
+                                nr > 0 && append!(buf, cli.rx_buf[1:nr])
+                                occursin("\r\n\r\n", String(copy(buf))) && break
+                                nr < 0 && break
+                            end
+                            rb = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+                            rstr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" *
+                                "Content-Length: $(ncodeunits(rb))\r\n" *
+                                "Connection: close\r\n\r\n$rb"
+                            rbytes = Vector{UInt8}(codeunits(rstr))
+                            for _ in 1:40
+                                Strata.io_poll_writable(cli) && break
+                                sleep(0.005)
+                            end
+                            Strata.io_send_tcp(cli, rbytes, 0, length(rbytes))
+                            Strata.io_close!(cli)
+                            break
+                        end
+                    end
+                    sleep(0.005)
+                end
+            end
+            ho_nb = joinpath(tmp, "handoff_nb.vti")
+            start_msg = MagnetostaticsGUI.start_testparticle_handoff!(
+                app; dims = (9, 9, 9), path = ho_nb, tp_config_dir = tp_nb,
+            )
+            @test startswith(start_msg, "Sending ")
+            @test app.handoff.active
+            done_nb = false
+            t_nb = time()
+            while time() - t_nb < 5.0
+                if MagnetostaticsGUI.poll_testparticle_handoff!(app)
+                    done_nb = true
+                    break
+                end
+                sleep(0.01)
+            end
+            wait(nb_task)
+            Strata.io_close!(mock_nb)
+            @test done_nb && !app.handoff.active
+            @test occursin("Sent ", app.status_msg) &&
+                occursin("live TestParticleGUI", app.status_msg)
+
+            # Re-entry guard and pipelined capture_screenshot + ping ordering
+            @test mcp_server_start!(app.mcp; port = UInt16(0), config_dir = tmp)
+            try
+                app.mcp.in_poll = true
+                @test mcp_server_poll!(app.mcp, app) == Int32(0)
+                app.mcp.in_poll = false
+
+                pipe_shot = joinpath(tmp, "pipe_shot.png")
+                esc_shot = replace(pipe_shot, "\\" => "\\\\")
+                b1 = "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/call\"," *
+                    "\"params\":{\"name\":\"capture_screenshot\"," *
+                    "\"arguments\":{\"path\":\"$esc_shot\"}}}"
+                b2 = "{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"ping\"}"
+                hp = "127.0.0.1:$(app.mcp.port)"
+                tok = app.mcp.token
+                req_all = "POST /mcp HTTP/1.1\r\nHost: $hp\r\n" *
+                    "Authorization: Bearer $tok\r\n" *
+                    "Content-Length: $(ncodeunits(b1))\r\n" *
+                    "Connection: keep-alive\r\n\r\n$b1" *
+                    "POST /mcp HTTP/1.1\r\nHost: $hp\r\n" *
+                    "Authorization: Bearer $tok\r\n" *
+                    "Content-Length: $(ncodeunits(b2))\r\n" *
+                    "Connection: close\r\n\r\n$b2"
+                cli = Strata.IOPollEndpoint(; rx_capacity = 65536)
+                @test Strata.io_open_tcp!(cli, "127.0.0.1", app.mcp.port;
+                    timeout_ms = Int32(1000))
+                rb = Vector{UInt8}(codeunits(req_all))
+                Strata.io_send_tcp(cli, rb, 0, length(rb))
+                resp_buf = UInt8[]
+                t_p = time()
+                while time() - t_p < 10.0
+                    mcp_server_poll!(app.mcp, app)
+                    nr = Strata.io_poll_read!(cli; timeout_ms = Int32(10))
+                    nr > 0 && append!(resp_buf, cli.rx_buf[1:nr])
+                    nr < 0 && break
+                    s_cur = String(copy(resp_buf))
+                    occursin("\"id\":101", s_cur) && occursin("\"id\":102", s_cur) && break
+                end
+                Strata.io_close!(cli)
+                resp_s = String(copy(resp_buf))
+                idx1 = findfirst("\"id\":101", resp_s)
+                idx2 = findfirst("\"id\":102", resp_s)
+                @test idx1 !== nothing && idx2 !== nothing && first(idx1) < first(idx2)
+                @test isfile(pipe_shot) && filesize(pipe_shot) > 1000
+            finally
+                mcp_server_stop!(app.mcp)
             end
         end
     end

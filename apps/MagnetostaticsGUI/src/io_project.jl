@@ -128,81 +128,116 @@ function generate_julia_script(scene::TopologyScene)::String
         n = _fmt_sv(vnormalize(s.normal))
         k = s.kind
         if k == SRC_LOOP
-            println(io, nm, " = CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", s.current, ", ", c, ", ", n, "))")
+            write(io, nm)
+            write(io, " = CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius)
+            write(io, ", ")
+            print(io, s.current)
+            write(io, ", ")
+            write(io, c)
+            write(io, ", ")
+            write(io, n)
+            write(io, "))\n")
         elseif k == SRC_HELMHOLTZ
             println(io, "begin")
-            println(io, "    nh = normalize(", n, ")")
-            println(io, "    off = ", 0.5 * s.sep_or_len, " * nh")
-            println(io, "    ", nm, " = CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", s.current, ", ", c, " - off, nh)) +")
-            println(io, "        CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", s.current, ", ", c, " + off, nh))")
+            write(io, "    nh = normalize("); write(io, n); write(io, ")\n")
+            write(io, "    off = "); print(io, 0.5 * s.sep_or_len); write(io, " * nh\n")
+            write(io, "    "); write(io, nm)
+            write(io, " = CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius); write(io, ", "); print(io, s.current)
+            write(io, ", "); write(io, c); write(io, " - off, nh)) +\n")
+            write(io, "        CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius); write(io, ", "); print(io, s.current)
+            write(io, ", "); write(io, c); write(io, " + off, nh))\n")
             println(io, "end")
         elseif k == SRC_ANTI_HELMHOLTZ
             println(io, "begin")
-            println(io, "    nh = normalize(", n, ")")
-            println(io, "    off = ", 0.5 * s.sep_or_len, " * nh")
-            println(io, "    ", nm, " = CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", s.current, ", ", c, " - off, nh)) +")
-            println(io, "        CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", -s.current, ", ", c, " + off, nh))")
+            write(io, "    nh = normalize("); write(io, n); write(io, ")\n")
+            write(io, "    off = "); print(io, 0.5 * s.sep_or_len); write(io, " * nh\n")
+            write(io, "    "); write(io, nm)
+            write(io, " = CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius); write(io, ", "); print(io, s.current)
+            write(io, ", "); write(io, c); write(io, " - off, nh)) +\n")
+            write(io, "        CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius); write(io, ", "); print(io, -s.current)
+            write(io, ", "); write(io, c); write(io, " + off, nh))\n")
             println(io, "end")
         elseif k == SRC_SOLENOID
             nturns = max(2, round(Int, s.p1))
             L = max(s.sep_or_len, 1.0e-3)
             println(io, "begin")
-            println(io, "    nh = normalize(", n, ")")
-            println(io, "    ctr = ", c)
-            println(io, "    loops = [CurrentLoopAnalytic(CurrentLoop(",
-                s.radius, ", ", s.current,
-                ", ctr + (-0.5 * ", L, " + ", L, " * (i - 1) / ",
-                nturns - 1, ") * nh, nh)) for i in 1:", nturns, "]")
-            println(io, "    ", nm, " = CompositeField(Tuple(loops))")
+            write(io, "    nh = normalize("); write(io, n); write(io, ")\n")
+            write(io, "    ctr = "); write(io, c); write(io, '\n')
+            write(io, "    loops = [CurrentLoopAnalytic(CurrentLoop(")
+            print(io, s.radius); write(io, ", "); print(io, s.current)
+            write(io, ", ctr + (-0.5 * "); print(io, L)
+            write(io, " + "); print(io, L)
+            write(io, " * (i - 1) / "); print(io, nturns - 1)
+            write(io, ") * nh, nh)) for i in 1:"); print(io, nturns); write(io, "]\n")
+            write(io, "    "); write(io, nm)
+            write(io, " = CompositeField(Tuple(loops))\n")
             println(io, "end")
         elseif k == SRC_DIPOLE
             cutoff2 = (0.12 * max(s.radius, 0.1))^2
             println(io, "begin")
-            println(io, "    ctr = ", c)
-            println(io, "    dip = Dipole(", s.current, " * normalize(", n, "), ctr)")
-            println(io, "    ", nm, " = _CallableField(r -> begin")
+            write(io, "    ctr = "); write(io, c); write(io, '\n')
+            write(io, "    dip = Dipole("); print(io, s.current)
+            write(io, " * normalize("); write(io, n); write(io, "), ctr)\n")
+            write(io, "    "); write(io, nm)
+            write(io, " = _CallableField(r -> begin\n")
             println(io, "        d = SVector{3, Float64}(r) - ctr")
-            println(io, "        dot(d, d) < ", cutoff2,
-                " ? zero(SVector{3, Float64}) : dip(r)")
+            write(io, "        dot(d, d) < "); print(io, cutoff2)
+            write(io, " ? zero(SVector{3, Float64}) : dip(r)\n")
             println(io, "    end)")
             println(io, "end")
         elseif k == SRC_UNIFORM
-            println(io, nm, " = UniformField(", s.current, " * normalize(", n, "))")
+            write(io, nm); write(io, " = UniformField("); print(io, s.current)
+            write(io, " * normalize("); write(io, n); write(io, "))\n")
         elseif k == SRC_TORUS_KNOT
             p = max(1, round(Int, s.p1))
             q = max(1, round(Int, s.p2))
             R = max(s.radius, 0.05)
             mr = max(s.sep_or_len, 0.01)
             println(io, "begin")
-            println(io, "    nh = normalize(", n, ")")
+            write(io, "    nh = normalize("); write(io, n); write(io, ")\n")
             println(io, "    ref = abs(nh[3]) < 0.9 ? SA[0.0, 0.0, 1.0] : ",
                 "SA[1.0, 0.0, 0.0]")
             println(io, "    uh = normalize(cross(ref, nh))")
-            println(io, "    knot_", idx, " = TorusKnot(", R, ", ", mr,
-                ", ", p, ", ", q, ", ", s.current, ", ", c, ", nh, uh)")
-            println(io, "    wire_", idx, " = discretize_knot(knot_", idx, ", 72)")
-            println(io, "    ", nm, " = _CallableField(",
-                "pos -> solve(BiotSavart(; core_radius = 0.04), wire_", idx, ", pos))")
+            write(io, "    knot_"); print(io, idx); write(io, " = TorusKnot(")
+            print(io, R); write(io, ", "); print(io, mr)
+            write(io, ", "); print(io, p); write(io, ", "); print(io, q)
+            write(io, ", "); print(io, s.current); write(io, ", "); write(io, c)
+            write(io, ", nh, uh)\n")
+            write(io, "    wire_"); print(io, idx)
+            write(io, " = discretize_knot(knot_"); print(io, idx); write(io, ", 72)\n")
+            write(io, "    "); write(io, nm)
+            write(io, " = _CallableField(pos -> solve(BiotSavart(; core_radius = 0.04), ")
+            write(io, "wire_"); print(io, idx); write(io, ", pos))\n")
             println(io, "end")
         elseif k == SRC_HARRIS
-            println(io, nm, " = translate_field(HarrisSheet(", s.current, ", ",
-                s.radius, "), ", c, ")")
+            write(io, nm); write(io, " = translate_field(HarrisSheet(")
+            print(io, s.current); write(io, ", "); print(io, s.radius)
+            write(io, "), "); write(io, c); write(io, ")\n")
         elseif k == SRC_FADEEV
-            println(io, nm, " = translate_field(FadeevIsland(", s.current, ", ",
-                s.radius, ", ", s.sep_or_len, ", ", s.p1, "), ", c, ")")
+            write(io, nm); write(io, " = translate_field(FadeevIsland(")
+            print(io, s.current); write(io, ", "); print(io, s.radius)
+            write(io, ", "); print(io, s.sep_or_len); write(io, ", "); print(io, s.p1)
+            write(io, "), "); write(io, c); write(io, ")\n")
         elseif k == SRC_SOLOVEV
-            println(io, nm, " = translate_field(SolovevEquilibrium(", s.current, ", ",
-                s.radius, ", ", s.sep_or_len, ", ", s.p1, "), ", c, ")")
+            write(io, nm); write(io, " = translate_field(SolovevEquilibrium(")
+            print(io, s.current); write(io, ", "); print(io, s.radius)
+            write(io, ", "); print(io, s.sep_or_len); write(io, ", "); print(io, s.p1)
+            write(io, "), "); write(io, c); write(io, ")\n")
         elseif k == SRC_FLARE
-            println(io, nm, " = FLARECoils(; R_pf = ", s.radius, ", z_pf = ",
-                s.sep_or_len, ", I_pf = ", s.current, ", R_ef = ", s.p1,
-                ", z_ef = ", s.p2, ", I_ef = ", s.p3, ", R_p = ", s.radius,
-                ", I_p = ", s.p4, ")")
+            write(io, nm); write(io, " = FLARECoils(; R_pf = "); print(io, s.radius)
+            write(io, ", z_pf = "); print(io, s.sep_or_len)
+            write(io, ", I_pf = "); print(io, s.current)
+            write(io, ", R_ef = "); print(io, s.p1)
+            write(io, ", z_ef = "); print(io, s.p2)
+            write(io, ", I_ef = "); print(io, s.p3)
+            write(io, ", R_p = "); print(io, s.radius)
+            write(io, ", I_p = "); print(io, s.p4)
+            write(io, ")\n")
         end
     end
     if scene.use_custom_expr && scene.expr_ok

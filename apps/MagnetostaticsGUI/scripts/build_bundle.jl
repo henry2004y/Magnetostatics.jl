@@ -13,7 +13,7 @@ const ICON_ICO_PATH = joinpath(GUI_ROOT, "assets", "icon.ico")
 function _parse_args(args::Vector{String})
     output_dir = joinpath(GUI_ROOT, "build", "dist")
     exe_name = "magnetostatics-gui"
-    cpu_target = nothing
+    cpu_target = VERSION >= v"1.13-" ? nothing : "generic"
     archive = false
     skip_smoke = false
 

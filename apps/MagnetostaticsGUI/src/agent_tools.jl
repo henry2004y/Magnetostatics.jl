@@ -140,6 +140,68 @@ function _state_json(app::AppState)::JsonVal
     )
 end
 
+function _build_testparticle_body(out_path::String)::String
+    call_obj = j_obj(
+        "jsonrpc" => j_str("2.0"),
+        "id" => j_int(1),
+        "method" => j_str("tools/call"),
+        "params" => j_obj(
+            "name" => j_str("set_field"),
+            "arguments" => j_obj(
+                "source" => j_str("file"),
+                "path" => j_str(out_path),
+            ),
+        ),
+    )
+    return json_string(call_obj)
+end
+
+function _build_testparticle_request(
+        port::UInt16, token::String, out_path::String,
+    )::Vector{UInt8}
+    body_str = _build_testparticle_body(out_path)
+    req_io = IOBuffer()
+    write(req_io, "POST /mcp HTTP/1.1\r\n")
+    write(req_io, "Host: 127.0.0.1:")
+    print(req_io, port)
+    write(req_io, "\r\nContent-Type: application/json\r\n")
+    write(req_io, "Accept: application/json, text/event-stream\r\n")
+    isempty(token) || write(req_io, "Authorization: Bearer " * token * "\r\n")
+    write(req_io, "Content-Length: ")
+    print(req_io, ncodeunits(body_str))
+    write(req_io, "\r\nConnection: close\r\n\r\n")
+    write(req_io, body_str)
+    return take!(req_io)
+end
+
+function _interpret_testparticle_response(
+        out_path::String, port::UInt16, status::Int, resp::String,
+    )::Tuple{Bool, String, String}
+    if status == 200
+        ok_p, _, rval = json_parse(resp)
+        rpc_err = !ok_p || rval.kind != J_OBJ || j_has(rval, "error") ||
+            (j_has(rval, "result") &&
+            j_bool_field(j_get(rval, "result"), "isError", false))
+        if !rpc_err
+            msg = "Sent " * out_path * " to live TestParticleGUI (port " *
+                string(port) * ")"
+            return true, "mcp_live", msg
+        end
+        msg = "Exported " * out_path * " (TestParticleGUI RPC error)"
+        return true, "exported_file", msg * " | " * resp
+    end
+    msg = "Exported " * out_path * " (TestParticleGUI HTTP " * string(status) * ")"
+    return true, "exported_file", msg * " | " * resp
+end
+
+function _offline_handoff_msg(out_path::String)::String
+    tp_bin = Sys.which("testparticle-gui")
+    if tp_bin !== nothing
+        return "Exported " * out_path * " (load in TestParticleGUI: " * tp_bin * ")"
+    end
+    return "Exported " * out_path * " (open TestParticleGUI to load .vti)"
+end
+
 function send_to_testparticle!(
         app::AppState;
         dims::NTuple{3, Int} = (25, 25, 25),
@@ -154,47 +216,131 @@ function send_to_testparticle!(
 
     found, port, tok = _read_live_agent_discovery(tp_config_dir)
     if found
-        call_obj = j_obj(
-            "jsonrpc" => j_str("2.0"),
-            "id" => j_int(1),
-            "method" => j_str("tools/call"),
-            "params" => j_obj(
-                "name" => j_str("set_field"),
-                "arguments" => j_obj(
-                    "source" => j_str("file"),
-                    "path" => j_str(out_path),
-                ),
-            ),
-        )
-        outcome, status, resp = _http_post_mcp(port, tok, json_string(call_obj))
-        if outcome == MCP_FWD_OK && status == 200
-            ok_p, _, rval = json_parse(resp)
-            rpc_err = !ok_p || rval.kind != J_OBJ || j_has(rval, "error") ||
-                (j_has(rval, "result") &&
-                j_bool_field(j_get(rval, "result"), "isError", false))
-            if !rpc_err
-                msg = "Sent " * out_path * " to live TestParticleGUI (port " *
-                    string(port) * ")"
-                app.status_msg = msg
-                return true, "mcp_live", msg
-            end
-            app.status_msg = "Exported " * out_path * " (TestParticleGUI RPC error)"
-            return true, "exported_file", app.status_msg * " | " * resp
+        body = _build_testparticle_body(out_path)
+        outcome, status, resp = _http_post_mcp(port, tok, body)
+        if outcome == MCP_FWD_OK
+            ok, mode, detail = _interpret_testparticle_response(
+                out_path, port, status, resp,
+            )
+            app.status_msg = mode == "mcp_live" ? detail :
+                split(detail, " | ")[1]
+            return ok, mode, detail
         end
         app.status_msg = "Exported " * out_path *
-            " (TestParticleGUI HTTP " * string(status) * ")"
-        return true, "exported_file", app.status_msg * " | " * resp
+            " (TestParticleGUI unreachable)"
+        return true, "exported_file", app.status_msg
     end
 
-    tp_bin = Sys.which("testparticle-gui")
-    if tp_bin !== nothing
-        msg = "Exported " * out_path * " (load in TestParticleGUI: " * tp_bin * ")"
-        app.status_msg = msg
-        return true, "exported_file", msg
-    end
-    msg = "Exported " * out_path * " (open TestParticleGUI to load .vti)"
+    msg = _offline_handoff_msg(out_path)
     app.status_msg = msg
     return true, "exported_file", msg
+end
+
+function start_testparticle_handoff!(
+        app::AppState;
+        dims::NTuple{3, Int} = (25, 25, 25),
+        path::String = "",
+        tp_config_dir::String = _default_testparticle_config_dir(),
+    )::String
+    hs = app.handoff
+    handoff_reset!(hs)
+    out_path = isempty(strip(path)) ?
+        joinpath(_default_user_dir(), "magnetostatics_handoff.vti") :
+        abspath(strip(path))
+    if !write_field_vti(out_path, app.scene, dims)
+        return "Failed to export .vti to " * out_path
+    end
+    found, port, tok = _read_live_agent_discovery(tp_config_dir)
+    if !found
+        return _offline_handoff_msg(out_path)
+    end
+    if !Strata.io_begin_connect_tcp!(hs.ep, "127.0.0.1", port)
+        handoff_reset!(hs)
+        return "Exported " * out_path * " (TestParticleGUI unreachable)"
+    end
+    hs.port = port
+    hs.out_path = out_path
+    hs.tx_buf = _build_testparticle_request(port, tok, out_path)
+    hs.tx_offset = 0
+    empty!(hs.rx_buf)
+    hs.phase = hs.ep.connected ? Int32(2) : Int32(1)
+    hs.deadline_ns = time_ns() + UInt64(5_000_000_000)
+    hs.active = true
+    return "Sending " * out_path * " to TestParticleGUI..."
+end
+
+function poll_testparticle_handoff!(app::AppState)::Bool
+    hs = app.handoff
+    hs.active || return false
+    now_ns = time_ns()
+    if now_ns >= hs.deadline_ns
+        app.status_msg = "Exported " * hs.out_path * " (TestParticleGUI timed out)"
+        handoff_reset!(hs)
+        return true
+    end
+    if hs.phase == Int32(1)
+        rc = Strata.io_poll_connect_tcp!(hs.ep)
+        if rc < Int32(0)
+            app.status_msg = "Exported " * hs.out_path * " (TestParticleGUI unreachable)"
+            handoff_reset!(hs)
+            return true
+        elseif rc == Int32(0)
+            return false
+        end
+        hs.phase = Int32(2)
+        hs.deadline_ns = now_ns + UInt64(5_000_000_000)
+    end
+    if hs.phase == Int32(2)
+        tot = length(hs.tx_buf)
+        while hs.tx_offset < tot
+            io_poll_writable(hs.ep) || return false
+            w = io_send_tcp(hs.ep, hs.tx_buf, hs.tx_offset, tot - hs.tx_offset)
+            if w < 0
+                app.status_msg = "Exported " * hs.out_path *
+                    " (TestParticleGUI send failed)"
+                handoff_reset!(hs)
+                return true
+            elseif w == 0
+                return false
+            end
+            hs.tx_offset += w
+        end
+        hs.phase = Int32(3)
+        hs.deadline_ns = now_ns + UInt64(30_000_000_000)
+    end
+    eof = false
+    for _ in 1:8
+        nr = io_poll_read!(hs.ep; timeout_ms = Int32(0))
+        if nr > 0
+            old_n = length(hs.rx_buf)
+            resize!(hs.rx_buf, old_n + nr)
+            @inbounds for i in 1:nr
+                hs.rx_buf[old_n + i] = hs.ep.rx_buf[i]
+            end
+        elseif nr < 0
+            eof = true
+            break
+        else
+            break
+        end
+    end
+    done, status, resp_body = _parse_http_client_response(
+        hs.rx_buf, length(hs.rx_buf), eof,
+    )
+    if done
+        _, mode, detail = _interpret_testparticle_response(
+            hs.out_path, hs.port, status, resp_body,
+        )
+        app.status_msg = mode == "mcp_live" ? detail :
+            String(split(detail, " | ")[1])
+        handoff_reset!(hs)
+        return true
+    elseif eof
+        app.status_msg = "Exported " * hs.out_path * " (TestParticleGUI recv failed)"
+        handoff_reset!(hs)
+        return true
+    end
+    return false
 end
 
 function _schema_obj(props::JsonVal, req::Vector{String} = String[])::JsonVal
@@ -385,6 +531,8 @@ function dispatch_agent_tool!(
                 _match_choice(j_get(args, "kind"), SOURCE_KIND_NAMES, SRC_LOOP) : SRC_LOOP
             idx = Int(add_source!(app.scene, kid))
             s = app.scene.sources[idx]
+            j_has(args, "enabled") &&
+                (s.enabled = j_bool_field(args, "enabled", s.enabled))
             j_has(args, "radius") && (s.radius = j_f64_field(args, "radius", s.radius))
             j_has(args, "sep_or_len") &&
                 (s.sep_or_len = j_f64_field(args, "sep_or_len", s.sep_or_len))

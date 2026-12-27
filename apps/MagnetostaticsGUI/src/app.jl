@@ -119,6 +119,8 @@ mutable struct AppState
     status_msg::String
     worker::WorkerBridgeState
     mcp::McpServer
+    handoff::HandoffState
+    in_offscreen_render::Bool
     agent_undo_stack::Vector{AgentSnapshot}
     agent_last_action::String
     dirty::Bool
@@ -168,6 +170,8 @@ function AppState(;
         "Ready",
         WorkerBridgeState(),
         McpServer(),
+        HandoffState(),
+        false,
         AgentSnapshot[],
         "",
         true,
@@ -522,8 +526,7 @@ function _render_export_tab!(ui::UIContext, app::AppState)::Nothing
     end
     if ui_button!(ui, widget_id("ms_send_tp"), "Send to TestParticleGUI";
             variant = VARIANT_PRIMARY)
-        _, _, detail = send_to_testparticle!(app; dims = dims)
-        app.status_msg = detail
+        app.status_msg = start_testparticle_handoff!(app; dims = dims)
     end
     ui_label!(ui, app.status_msg)
     return nothing
@@ -543,8 +546,11 @@ function render_app!(
         update_heatmap!(app.slice_hm, app.slice.values)
         app.slice_dirty = false
     end
-    worker_poll!(app.worker)
-    mcp_server_poll!(app.mcp, app)
+    if !app.in_offscreen_render
+        worker_poll!(app.worker)
+        poll_testparticle_handoff!(app)
+        mcp_server_poll!(app.mcp, app)
+    end
     show_worker_res = app.sidebar_tab == Int32(5) && app.worker.has_result
 
     _apply_theme_and_density!(ui, app)
@@ -801,8 +807,14 @@ function _render_app_to_png!(
     fb = Framebuffer(width, height)
     metrics = AppMetrics()
     metrics.fps = 60.0f0
-    for _ in 1:2
-        render_app!(list, app, ui, Float32(width), Float32(height), metrics)
+    prev_off = app.in_offscreen_render
+    app.in_offscreen_render = true
+    try
+        for _ in 1:2
+            render_app!(list, app, ui, Float32(width), Float32(height), metrics)
+        end
+    finally
+        app.in_offscreen_render = prev_off
     end
     clear!(fb, ui.theme.bg)
     execute!(fb, list, atlas)
@@ -973,6 +985,7 @@ function run_gui(; args::Vector{String} = ARGS)::Cint
     try
         return run_app!(app, render_app!; config = cfg, print_stats = false)
     finally
+        handoff_reset!(app.handoff)
         mcp_server_stop!(app.mcp)
         worker_stop!(app.worker)
     end

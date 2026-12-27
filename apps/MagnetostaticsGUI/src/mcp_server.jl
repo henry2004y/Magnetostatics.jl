@@ -536,52 +536,57 @@ function _accept_pending_conns!(srv::McpServer)::Nothing
 end
 
 function mcp_server_poll!(srv::McpServer, app::AppState)::Int32
-    srv.active || return Int32(0)
-    _accept_pending_conns!(srv)
+    (srv.active && !srv.in_poll) || return Int32(0)
+    srv.in_poll = true
+    try
+        _accept_pending_conns!(srv)
 
-    handled = Int32(0)
-    now_ns = UInt64(0)
-    @inbounds for i in 1:MCP_MAX_CONNS
-        c = srv.conns[i]
-        io_is_open(c.ep) || continue
-        now_ns == UInt64(0) && (now_ns = time_ns())
+        handled = Int32(0)
+        now_ns = UInt64(0)
+        @inbounds for i in 1:MCP_MAX_CONNS
+            c = srv.conns[i]
+            io_is_open(c.ep) || continue
+            now_ns == UInt64(0) && (now_ns = time_ns())
 
-        c.tx_len > 0 && (_drain_conn_tx!(c) || continue)
+            c.tx_len > 0 && (_drain_conn_tx!(c) || continue)
 
-        if c.tx_len == 0
-            for _ in 1:16
-                nr = io_poll_read!(c.ep; timeout_ms = Int32(0))
-                if nr < 0
-                    _reset_mcp_conn!(c)
-                    break
-                elseif nr == 0
-                    break
+            if c.tx_len == 0
+                for _ in 1:16
+                    nr = io_poll_read!(c.ep; timeout_ms = Int32(0))
+                    if nr < 0
+                        _reset_mcp_conn!(c)
+                        break
+                    elseif nr == 0
+                        break
+                    end
+                    c.last_active_ns = now_ns
+                    if !_append_conn_rx!(c, nr)
+                        _queue_http_response!(
+                            c, 413, "Payload Too Large", "text/plain",
+                            "Request too large", "", true,
+                        )
+                        _drain_conn_tx!(c)
+                        break
+                    end
                 end
-                c.last_active_ns = now_ns
-                if !_append_conn_rx!(c, nr)
-                    _queue_http_response!(
-                        c, 413, "Payload Too Large", "text/plain",
-                        "Request too large", "", true,
-                    )
-                    _drain_conn_tx!(c)
-                    break
+
+                while io_is_open(c.ep) && c.tx_len == 0 && c.rx_len > 0
+                    _try_process_http!(srv, app, c) || break
+                    handled += Int32(1)
+                    _drain_conn_tx!(c) || break
                 end
             end
 
-            while io_is_open(c.ep) && c.tx_len == 0 && c.rx_len > 0
-                _try_process_http!(srv, app, c) || break
-                handled += Int32(1)
-                _drain_conn_tx!(c) || break
+            if io_is_open(c.ep) && c.tx_len == 0 && c.rx_len == 0 &&
+                    now_ns > c.last_active_ns &&
+                    (now_ns - c.last_active_ns) > MCP_IDLE_TIMEOUT_NS
+                _reset_mcp_conn!(c)
             end
         end
-
-        if io_is_open(c.ep) && c.tx_len == 0 && c.rx_len == 0 &&
-                now_ns > c.last_active_ns &&
-                (now_ns - c.last_active_ns) > MCP_IDLE_TIMEOUT_NS
-            _reset_mcp_conn!(c)
-        end
+        return handled
+    finally
+        srv.in_poll = false
     end
-    return handled
 end
 
 function _read_live_agent_discovery(config_dir::String)::Tuple{Bool, UInt16, String}
