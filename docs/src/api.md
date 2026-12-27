@@ -133,6 +133,25 @@ GradShafranovReconstruction
 reconstruct_grad_shafranov
 ```
 
+### Optimizing a Discrete Loss (ODIL)
+
+```@docs
+AbstractODILState
+AbstractPhysicsModel
+AbstractObservation
+ODILProblem
+ODILSolver
+FieldObservations
+DirectionalObservations
+FluxObservations
+PressureObservations
+CurrentObservations
+FluxGrid2D
+FluxField2D
+VacuumModel
+GradShafranovModel
+```
+
 ### Choosing a reconstruction model
 
 See [Choosing an inverse method](@ref inverse_methods) for the comparison of

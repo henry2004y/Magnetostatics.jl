@@ -24,6 +24,7 @@ include("solvers/potential.jl")
 include("solvers/reconstruction_axisymmetric.jl")
 include("solvers/reconstruction3d.jl")
 include("solvers/grad_shafranov.jl")
+include("solvers/odil/odil.jl")
 include("geometry.jl")
 include("utils.jl")
 include("grid_field.jl")
@@ -41,6 +42,11 @@ export multipole_boundary
 export AxisymmetricFieldReconstruction, reconstruct_axisymmetric_field
 export FieldReconstruction3D, reconstruct_field_3d
 export GradShafranovReconstruction, reconstruct_grad_shafranov
+export AbstractODILState, AbstractPhysicsModel, AbstractObservation
+export ODILProblem, ODILSolver
+export FieldObservations, DirectionalObservations, FluxObservations,
+    PressureObservations, CurrentObservations
+export FluxGrid2D, FluxField2D, VacuumModel, GradShafranovModel
 export flux_function, thermal_pressure
 # Core methods
 export vector_potential, field_and_potential, evaluate!, current_density,

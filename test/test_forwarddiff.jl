@@ -387,6 +387,84 @@ end
             atol = 1.0e-11
         )
     end
+
+    let dom_ax = (0.8, 1.9, -0.7, 0.7),
+            sol_eq = SolovevEquilibrium(2.0, 1.5, 1.5, 1.2),
+            pts_rz = reduce(
+            vcat, [
+                reshape([R, Z], 1, 2)
+                    for R in range(0.85, 1.85; length = 6)
+                    for Z in range(-0.6, 0.6; length = 5)
+            ]
+        ),
+            B_rz = reduce(
+            vcat, [
+                reshape(collect(sol_eq(SVector(pts_rz[i, 1], 0.0, pts_rz[i, 2]))), 1, 3)
+                    for i in axes(pts_rz, 1)
+            ]
+        ),
+            odil_ax = solve(
+            ODILSolver(),
+            ODILProblem(
+                FluxGrid2D(dom_ax; grid_size = (21, 21), geometry = :axisymmetric),
+                GradShafranovModel(; pressure_degree = 2, axial_degree = 1),
+                FieldObservations(pts_rz, B_rz),
+            ),
+        ),
+            pt_ax = SVector(1.25, 0.15, 0.12)
+        JB = ForwardDiff.jacobian(odil_ax, pt_ax)
+        @test all(isfinite, JB)
+        @test abs(tr(JB)) <= 1.0e-11 * max(1.0, opnorm(JB, Inf))
+        @test isapprox(
+            _ad_curl(odil_ax, pt_ax),
+            Magnetostatics.μ₀ * current_density(odil_ax, pt_ax);
+            rtol = 1.0e-10,
+            atol = 1.0e-11
+        )
+        @test all(isfinite, ForwardDiff.gradient(r -> flux_function(odil_ax, r), pt_ax))
+        @test all(isfinite, ForwardDiff.gradient(r -> poloidal_flux(odil_ax, r), pt_ax))
+        @test all(isfinite, ForwardDiff.gradient(r -> thermal_pressure(odil_ax, r), pt_ax))
+    end
+
+    let n_gsr = 25,
+            times = collect(range(0.0, 2.0; length = n_gsr)),
+            v = SVector(1.0, 0.0, 0.0),
+            ez = SVector(0.0, 0.0, 1.0),
+            B_obs = reduce(
+            vcat, [
+                reshape(
+                    [
+                        0.2 * (t - 1.0),
+                        cos(0.4 * (t - 1.0)),
+                        0.3 + 0.1 * sin(0.4 * (t - 1.0)),
+                    ],
+                    1, 3
+                ) for t in times
+            ]
+        ),
+            p_obs = [5.0e5 + 1.0e5 * cos(0.4 * (t - 1.0)) for t in times],
+            ys = collect(range(-0.15, 0.15; length = 9)),
+            odil_pl = solve(
+            ODILSolver(),
+            ODILProblem(
+                times, Matrix(B_obs), p_obs;
+                crossing_velocity = v, invariant_axis = ez, y = ys,
+                nx = 21, ny = 15, pressure_degree = 2, axial_degree = 2,
+            ),
+        ),
+            pt_pl = SVector(0.05, 0.03, 0.0)
+        JB = ForwardDiff.jacobian(odil_pl, pt_pl)
+        @test all(isfinite, JB)
+        @test abs(tr(JB)) <= 1.0e-11 * max(1.0, opnorm(JB, Inf))
+        @test isapprox(
+            _ad_curl(odil_pl, pt_pl),
+            Magnetostatics.μ₀ * current_density(odil_pl, pt_pl);
+            rtol = 1.0e-10,
+            atol = 1.0e-11
+        )
+        @test all(isfinite, ForwardDiff.gradient(r -> flux_function(odil_pl, r), pt_pl))
+        @test all(isfinite, ForwardDiff.gradient(r -> thermal_pressure(odil_pl, r), pt_pl))
+    end
 end
 
 @testset "Solvers, Inputs, Float32, and Parameters" begin
