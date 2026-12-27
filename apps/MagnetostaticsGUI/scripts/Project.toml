@@ -1,6 +1,6 @@
 [deps]
 JuliaC = "acedd4c2-ced6-4a15-accc-2607eb759ba2"
-TOML = "fa267f1f-10a8-5e03-801e-0db9ad0a239d"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [compat]
 JuliaC = "0.3.13"
