@@ -4,6 +4,7 @@ using LinearAlgebra
 using SparseArrays
 using StaticArrays
 using SpecialFunctions
+import Bessels
 using FFTW
 using LinearSolve
 using PrecompileTools

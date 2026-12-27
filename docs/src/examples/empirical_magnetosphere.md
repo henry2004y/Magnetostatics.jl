@@ -1,6 +1,6 @@
 # Empirical Magnetosphere Models
 
-This example demonstrates how to build an advanced, data-based empirical model of the Earth's magnetosphere by combining the internal planetary magnetic field with external empirical field models. We will utilize the `PlanetaryMagneticFields.jl` package for an accurate representation of the Earth's internal field (IGRF) and `TsyganenkoModels.jl` for the external currents (T96 model). `GeoCotrans.jl` is used to accurately perform coordinate transformations between Geographic (GEO) and Geocentric Solar Magnetospheric (GSM) coordinate systems.
+This example demonstrates how to build an advanced, data-based empirical model of the Earth's magnetosphere by combining the internal geomagnetic field with external empirical field models. We use `GeoCotrans.jl` for the internal field (`IGRF`, IGRF-14) and coordinate-frame handling, and `TsyganenkoModels.jl` for the external currents (T96 model).
 
 ## Model Formulation
 
@@ -12,7 +12,7 @@ The total magnetic field vector at any point in the magnetosphere is the superpo
 
 ### 1. Internal Field: IGRF
 
-The International Geomagnetic Reference Field (IGRF) is a standard mathematical description of the Earth's main magnetic field and its secular variation. `PlanetaryMagneticFields.jl` provides access to these models using spherical harmonic expansions. Since IGRF is naturally expressed in Geographic (GEO) coordinates, we must transform the queried position from GSM to GEO, evaluate the internal field, and then transform the resulting field vector back to GSM.
+The International Geomagnetic Reference Field (IGRF) is a standard mathematical description of the Earth's main magnetic field and its secular variation. `GeoCotrans.jl` provides the IGRF-14 spherical harmonic model via `IGRF()`, which can be composed directly with `TsyganenkoModels.jl` models and evaluated in GSM coordinates via `GeoCotrans.at`.
 
 ### 2. External Field: T96 Model
 
@@ -21,7 +21,6 @@ The Tsyganenko 1996 (T96) model is an empirical model of the Earth's magnetosphe
 ## Implementation
 
 ```@example empirical_earth_mag
-using PlanetaryMagneticFields
 using TsyganenkoModels
 using GeoCotrans
 using Dates
@@ -38,39 +37,16 @@ bzimf = -2.0   # IMF Bz component [nT] (southward IMF)
 # Create the T96 external field model
 t96 = T96(; pdyn, dst, byimf, bzimf)
 
-# 2. Define the Internal Field Model (IGRF 2020)
-igrf = load_model(:earth, "igrf2020")
+# 2. Define the Internal Field Model (IGRF-14)
+igrf = IGRF()
 
 # 3. Time of Evaluation
 # The coordinate transformation between GEO and GSM depends on the current time
 # Let's pick a time near the Northern Summer Solstice to see a large dipole tilt
 t = DateTime("2020-06-21T12:00:00")
 
-# Calculate the dipole tilt angle required by the Tsyganenko model
-# The dipole tilt is the angle between the Earth's magnetic dipole axis and the Z-axis of GSM.
-ps = dipole_tilt(t)
-
-# 4. Define the Composite Magnetic Field Function
-function empirical_B_field(r_gsm::AbstractVector)
-    # Evaluate External Field (T96)
-    # T96 model expects GSM coordinates and the dipole tilt angle `ps`
-    B_ext = t96(r_gsm, ps)
-
-    # Evaluate Internal Field (IGRF)
-    # IGRF expects Geographic (GEO) coordinates
-    # Convert position from GSM to GEO
-    r_geo = gsm2geo(r_gsm, t)
-
-    # Evaluate the internal field using PlanetaryMagneticFields.jl
-    # The model takes a Cartesian position vector (in GEO) and returns Cartesian field
-    B_int_geo = igrf(r_geo; from=:cartesian, to=:cartesian)
-
-    # Convert the internal magnetic field vector back from GEO to GSM
-    B_int_gsm = geo2gsm(B_int_geo, t)
-
-    # Total Field is the superposition
-    return SVector{3}(B_int_gsm) + SVector{3}(B_ext)
-end
+# 4. Define the Composite Magnetic Field Function in GSM coordinates
+empirical_B_field = GeoCotrans.at(igrf + t96, t; from = GSM)
 
 # Test the function at 5 RE on the nightside (GSM X = -5)
 r_test = SVector(-5.0, 0.0, 0.0)

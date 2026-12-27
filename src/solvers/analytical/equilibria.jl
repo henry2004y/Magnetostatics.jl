@@ -96,6 +96,11 @@ struct TaylorState{T} <: AbstractMagneticField
     end
 end
 
+@inline _besselj0(x::Union{Float16, Float32, Float64}) = Bessels.besselj0(x)
+@inline _besselj0(x::Real) = SpecialFunctions.besselj0(x)
+@inline _besselj1(x::Union{Float16, Float32, Float64}) = Bessels.besselj1(x)
+@inline _besselj1(x::Real) = SpecialFunctions.besselj1(x)
+
 @inline function (field::TaylorState{T})(pos) where {T}
     FT = _promote_float(T, pos)
     x = FT(pos[1]) - field.center[1]
@@ -112,8 +117,8 @@ end
 
     r = sqrt(r2)
     ar = alpha * r
-    b_over_r = (B0 * besselj1(ar)) / r
-    bz = B0 * besselj0(ar)
+    b_over_r = (B0 * _besselj1(ar)) / r
+    bz = B0 * _besselj0(ar)
     return SVector{3, FT}(-b_over_r * y, b_over_r * x, bz)
 end
 
