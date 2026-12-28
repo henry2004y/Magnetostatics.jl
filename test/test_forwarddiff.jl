@@ -465,6 +465,55 @@ end
         @test all(isfinite, ForwardDiff.gradient(r -> flux_function(odil_pl, r), pt_pl))
         @test all(isfinite, ForwardDiff.gradient(r -> thermal_pressure(odil_pl, r), pt_pl))
     end
+
+    let dom = (-0.5, 0.5, -0.5, 0.5, -0.5, 0.5),
+            pts = reduce(
+            vcat,
+            [
+                reshape([x, y, z], 1, 3)
+                    for x in range(-0.4, 0.4; length = 4)
+                    for y in range(-0.4, 0.4; length = 4)
+                    for z in range(-0.4, 0.4; length = 4)
+            ],
+        ),
+            dip = Dipole(SA[2.0e3, -1.0e3, 3.0e3], SA[0.1, -0.2, 1.8]),
+            B_obs = reduce(
+            vcat,
+            [reshape(collect(dip(SVector{3}(p))), 1, 3) for p in eachrow(pts)],
+        ),
+            pt = SVector(0.11, -0.17, 0.23),
+            sp = solve(
+            ODILSolver(; levels = 1, pde_weight = 15.0, smoothness = 1.0e-5),
+            ODILProblem(
+                ScalarPotentialGrid3D(dom; grid_size = (9, 9, 9)),
+                VacuumModel(),
+                FieldObservations(pts, B_obs),
+            ),
+        ),
+            vp = solve(
+            ODILSolver(; levels = 1, pde_weight = 10.0, smoothness = 1.0e-5),
+            ODILProblem(
+                VectorPotentialGrid3D(dom; grid_size = (7, 7, 7)),
+                FieldObservations(pts, B_obs),
+            ),
+        )
+        JB_sp = ForwardDiff.jacobian(sp, pt)
+        @test all(isfinite, JB_sp)
+        @test abs(tr(JB_sp)) <= 1.0e-3 * max(1.0, opnorm(JB_sp, Inf))
+        @test norm(JB_sp - JB_sp') <= 1.0e-11 * max(1.0, opnorm(JB_sp, Inf))
+        @test isapprox(ForwardDiff.gradient(r -> scalar_potential(sp, r), pt), -sp(pt); rtol = 1.0e-11)
+
+        JB_vp = ForwardDiff.jacobian(vp, pt)
+        @test all(isfinite, JB_vp)
+        @test abs(tr(JB_vp)) <= 1.0e-11 * max(1.0, opnorm(JB_vp, Inf))
+        @test isapprox(_ad_curl(r -> vector_potential(vp, r), pt), vp(pt); rtol = 1.0e-11)
+        @test isapprox(
+            _ad_curl(vp, pt),
+            Magnetostatics.μ₀ * current_density(vp, pt);
+            rtol = 1.0e-10,
+            atol = 1.0e-11,
+        )
+    end
 end
 
 @testset "Solvers, Inputs, Float32, and Parameters" begin

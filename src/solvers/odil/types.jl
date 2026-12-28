@@ -309,14 +309,18 @@ end
 
 """
     ODILProblem(state, physics, observations; initial_state = nothing)
+    ODILProblem(state, observations; initial_state = nothing)
 
 Inverse problem specification combining a discrete [`AbstractODILState`](@ref), an
-[`AbstractPhysicsModel`](@ref), one or more [`AbstractObservation`](@ref) sets, and an
-optional `initial_state` warm-start. Solve with [`solve`](@ref)`(ODILSolver(...), prob)`.
+optional [`AbstractPhysicsModel`](@ref), one or more [`AbstractObservation`](@ref) sets,
+and an optional `initial_state` warm-start. Omitting `physics` (or passing
+`physics = nothing`) solves a kinematic fit enforcing only the state's built-in
+`∇·B = 0`, gauge/smoothness regularization, and the supplied observations. Solve with
+[`solve`](@ref)`(ODILSolver(...), prob)`.
 """
 struct ODILProblem{
         S <: AbstractODILState,
-        P <: AbstractPhysicsModel,
+        P <: Union{Nothing, AbstractPhysicsModel},
         O <: Tuple{Vararg{AbstractObservation}},
         I,
     }
@@ -331,7 +335,7 @@ function ODILProblem(
         physics::P,
         observations::Tuple{Vararg{AbstractObservation}};
         initial_state = nothing,
-    ) where {S <: AbstractODILState, P <: AbstractPhysicsModel}
+    ) where {S <: AbstractODILState, P <: Union{Nothing, AbstractPhysicsModel}}
     isempty(observations) &&
         throw(ArgumentError("at least one observation set is required"))
     return ODILProblem{S, P, typeof(observations), typeof(initial_state)}(
@@ -341,7 +345,7 @@ end
 
 function ODILProblem(
         state::AbstractODILState,
-        physics::AbstractPhysicsModel,
+        physics::Union{Nothing, AbstractPhysicsModel},
         observation::AbstractObservation;
         initial_state = nothing,
     )
@@ -350,13 +354,37 @@ end
 
 function ODILProblem(
         state::AbstractODILState,
-        physics::AbstractPhysicsModel,
+        physics::Union{Nothing, AbstractPhysicsModel},
         observations::AbstractVector{<:AbstractObservation};
         initial_state = nothing,
     )
     isempty(observations) &&
         throw(ArgumentError("at least one observation set is required"))
     return ODILProblem(state, physics, Tuple(observations); initial_state)
+end
+
+function ODILProblem(
+        state::AbstractODILState,
+        observations::Tuple{Vararg{AbstractObservation}};
+        initial_state = nothing,
+    )
+    return ODILProblem(state, nothing, observations; initial_state)
+end
+
+function ODILProblem(
+        state::AbstractODILState,
+        observation::AbstractObservation;
+        initial_state = nothing,
+    )
+    return ODILProblem(state, nothing, (observation,); initial_state)
+end
+
+function ODILProblem(
+        state::AbstractODILState,
+        observations::AbstractVector{<:AbstractObservation};
+        initial_state = nothing,
+    )
+    return ODILProblem(state, nothing, observations; initial_state)
 end
 
 """
@@ -420,4 +448,79 @@ function ODILSolver(;
         T(reltol),
         linsolve,
     )
+end
+
+function _validate_grid3d(domain, grid_size::Tuple{Integer, Integer, Integer})
+    length(domain) == 6 || throw(ArgumentError("domain must contain six bounds"))
+    all(>=(5), grid_size) || throw(ArgumentError("grid_size entries must be >= 5"))
+    T = promote_type(Float64, eltype(domain))
+    dom = NTuple{6, T}(T.(Tuple(domain)))
+    all(isfinite, dom) && dom[2] > dom[1] && dom[4] > dom[3] && dom[6] > dom[5] ||
+        throw(ArgumentError("domain bounds must be finite and strictly increasing"))
+    return dom, (Int(grid_size[1]), Int(grid_size[2]), Int(grid_size[3]))
+end
+
+"""
+    ScalarPotentialGrid3D(domain; grid_size = (21, 21, 21)) <: AbstractODILState
+
+Uniform 3D magnetic scalar-potential grid state (`B = -∇Φ`) for [`ODILProblem`](@ref),
+producing a curl-free C² [`ScalarPotentialField3D`](@ref) over
+`domain = (xmin, xmax, ymin, ymax, zmin, zmax)`.
+"""
+struct ScalarPotentialGrid3D{T <: AbstractFloat} <: AbstractODILState
+    domain::NTuple{6, T}
+    grid_size::Tuple{Int, Int, Int}
+end
+
+function ScalarPotentialGrid3D(
+        domain; grid_size::Tuple{Integer, Integer, Integer} = (21, 21, 21)
+    )
+    dom, gs = _validate_grid3d(domain, grid_size)
+    return ScalarPotentialGrid3D{eltype(dom)}(dom, gs)
+end
+
+"""
+    VectorPotentialGrid3D(domain; grid_size = (17, 17, 17)) <: AbstractODILState
+
+Uniform 3D magnetic vector-potential grid state (`B = ∇ × A`) for [`ODILProblem`](@ref),
+producing a divergence-free C² [`VectorPotentialField3D`](@ref) over
+`domain = (xmin, xmax, ymin, ymax, zmin, zmax)`.
+"""
+struct VectorPotentialGrid3D{T <: AbstractFloat} <: AbstractODILState
+    domain::NTuple{6, T}
+    grid_size::Tuple{Int, Int, Int}
+end
+
+function VectorPotentialGrid3D(
+        domain; grid_size::Tuple{Integer, Integer, Integer} = (17, 17, 17)
+    )
+    dom, gs = _validate_grid3d(domain, grid_size)
+    return VectorPotentialGrid3D{eltype(dom)}(dom, gs)
+end
+
+"""
+    ForceFreeModel(; alpha = nothing) <: AbstractPhysicsModel
+
+3D force-free equilibrium constraint for [`VectorPotentialGrid3D`](@ref):
+
+- `alpha = nothing`: nonlinear force-free (NLFFF) constraint `J × B = 0`.
+- `alpha = :free`: linear force-free constraint `∇ × B = α B` with jointly fitted scalar
+  `α` [1/m].
+- `alpha::Real`: linear force-free constraint `∇ × B = α B` with fixed `α` [1/m].
+"""
+struct ForceFreeModel{A <: Union{Nothing, Symbol, AbstractFloat}} <: AbstractPhysicsModel
+    alpha::A
+end
+
+function ForceFreeModel(; alpha = nothing)
+    if alpha === nothing
+        return ForceFreeModel{Nothing}(nothing)
+    elseif alpha === :free
+        return ForceFreeModel{Symbol}(:free)
+    elseif alpha isa Real
+        a = float(alpha)
+        isfinite(a) || throw(ArgumentError("alpha must be finite"))
+        return ForceFreeModel{typeof(a)}(a)
+    end
+    throw(ArgumentError("alpha must be nothing, :free, or a finite real number"))
 end

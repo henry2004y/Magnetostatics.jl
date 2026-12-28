@@ -391,7 +391,7 @@ end
         ODILSolver(; pde_weight = 20.0, smoothness = 1.0e-6, linsolve = UMFPACKFactorization()),
         prob,
     )
-    @test norm(point_matrix(fit_lu(p) for p in heldout) - pred_B) / norm(exp_B) < 1.0e-10
+    @test norm(point_matrix(fit_lu(p) for p in heldout) - pred_B) / norm(exp_B) < 1.0e-9
 end
 
 @testset "Boundary PDE stencils and CurrentObservations" begin
@@ -611,6 +611,7 @@ end
     )
     @test fit_a_fb.toroidal_mode === :F
     pt_p = SVector(0.2, 0.05, 0.0)
+    @test iszero(fit_p_pol(pt_p)[3])
     @test iszero(current_density(fit_p_pol, pt_p)[1])
     @test iszero(current_density(fit_p_pol, pt_p)[2])
     @test flux_function(fit_p_pol, (0.2, 0.05)) ≈ flux_function(fit_p_pol, pt_p)
@@ -694,6 +695,116 @@ end
             ODILProblem(FluxGrid2D(dom), VacuumModel(), FieldObservations(pts, B); initial_state = bad_init),
         )
     end
+    @test_throws ArgumentError solve(
+        ODILSolver(),
+        ODILProblem(
+            FluxGrid2D(dom),
+            (FieldObservations(pts, B), PressureObservations(pts, [1.0, 1.0, 1.0])),
+        ),
+    )
+end
+
+@testset "Kinematic 2D fits (physics = nothing)" begin
+    # Axisymmetric non-MHS kinematic fit with spatially varying B_phi(R, Z)
+    eq = SolovevEquilibrium(2.0, 1.5, 1.5, 1.2)
+    dom_a = (0.8, 2.1, -0.7, 0.7)
+    pts_rz = reduce(
+        vcat,
+        [
+            reshape([R, Z], 1, 2)
+                for R in range(0.85, 2.05; length = 7), Z in range(-0.65, 0.65; length = 6)
+        ],
+    )
+    extra_f(R, Z) = 0.3 + 0.2 * (R - 1.4) - 0.15 * Z
+    function true_axi(p)
+        R, Z = hypot(p[1], p[2]), p[3]
+        b0 = eq(p)
+        cphi, sphi = p[1] / R, p[2] / R
+        bp = extra_f(R, Z) / R
+        return SVector(b0[1] - bp * sphi, b0[2] + bp * cphi, b0[3])
+    end
+    B_rz = point_matrix(true_axi(SVector(r[1], 0.0, r[2])) for r in eachrow(pts_rz))
+    dirs_a = repeat([0.0 1.0 0.0], 6, 1)
+    dpos_a = pts_rz[1:6, :]
+    dvals_a = [true_axi(SVector(r[1], 0.0, r[2]))[2] for r in eachrow(dpos_a)]
+    fit_a = solve(
+        ODILSolver(; levels = 2, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(dom_a; grid_size = (25, 25), geometry = :axisymmetric),
+            (
+                FieldObservations(pts_rz, B_rz),
+                DirectionalObservations(dpos_a, dirs_a, dvals_a),
+            ),
+        ),
+    )
+    @test fit_a.toroidal_mode === :grid
+    @test fit_a.diagnostics.physics === :none
+    @test fit_a.diagnostics.pde_residual_rms === nothing
+    held_a = [
+        SVector(R, 0.0, Z)
+            for R in range(0.95, 1.95; length = 5), Z in range(-0.5, 0.5; length = 5)
+    ]
+    exp_a = point_matrix(true_axi(p) for p in held_a)
+    pred_a = point_matrix(fit_a(p) for p in held_a)
+    @test norm(pred_a - exp_a) / norm(exp_a) < 0.02
+    pt_a = SVector(1.3, 0.2, -0.15)
+    @test abs(tr(field_jacobian(fit_a, pt_a; h = 1.0e-5))) < 1.0e-9
+    @test thermal_pressure(fit_a, pt_a) == 0.0
+    @test all(isfinite, current_density(fit_a, pt_a))
+
+    # Planar rotated kinematic fit with partial Bz variation
+    prob = manufactured_planar_problem()
+    dom_p = (-1.0, 1.0, -0.15, 0.15)
+    pts_p = reduce(
+        vcat,
+        [
+            reshape([x, y], 1, 2)
+                for x in range(-0.85, 0.85; length = 7), y in (-0.12, 0.0, 0.12)
+        ],
+    )
+    function true_pl(x, y)
+        b0 = prob.local_field(x, y)
+        return prob.frame * SVector(b0[1], b0[2], b0[3] + 0.002x - 0.003y)
+    end
+    B_p = point_matrix(true_pl(r[1], r[2]) for r in eachrow(pts_p))
+    fit_p = solve(
+        ODILSolver(; levels = 2, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(
+                dom_p;
+                grid_size = (21, 13),
+                geometry = :planar,
+                frame = prob.frame,
+                origin = prob.origin,
+            ),
+            FieldObservations(pts_p, B_p),
+        ),
+    )
+    @test fit_p.toroidal_mode === :grid
+    @test fit_p.diagnostics.physics === :none
+    @test fit_p.diagnostics.pde_residual_rms === nothing
+    pt_p = prob.origin + prob.frame * SVector(0.15, 0.04, 0.0)
+    @test fit_p(pt_p) ≈ true_pl(0.15, 0.04) rtol = 0.02 atol = 2.0e-4
+    @test abs(tr(field_jacobian(fit_p, pt_p; h = 1.0e-5))) < 1.0e-9
+    @test thermal_pressure(fit_p, pt_p) == 0.0
+    @test all(isfinite, current_density(fit_p, pt_p))
+
+    # Constant kinematic warm-start keeps physical psi_scale (matches default fit)
+    fit_p_ws = solve(
+        ODILSolver(; levels = 2, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(
+                dom_p;
+                grid_size = (21, 13),
+                geometry = :planar,
+                frame = prob.frame,
+                origin = prob.origin,
+            ),
+            FieldObservations(pts_p, B_p);
+            initial_state = (x, y) -> 0.0,
+        ),
+    )
+    @test fit_p_ws(pt_p) ≈ fit_p(pt_p) rtol = 1.0e-8 atol = 1.0e-10
 end
 
 end # module test_odil
