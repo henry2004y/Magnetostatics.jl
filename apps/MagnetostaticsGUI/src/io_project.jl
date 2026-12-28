@@ -44,6 +44,35 @@ function _source_from_json(o::JsonVal)::SourceSpec
     )
 end
 
+function _chamber_to_json(c::ChamberSpec)::JsonVal
+    return j_obj(
+        "enabled" => j_bool(c.enabled),
+        "radius" => j_num(c.radius),
+        "half_length" => j_num(c.half_length),
+        "inner_radius" => j_num(c.inner_radius),
+        "screen_ef" => j_bool(c.screen_ef),
+        "resistivity" => j_num(c.resistivity),
+        "wall_thickness" => j_num(c.wall_thickness),
+        "time_ms" => j_num(c.time_ms),
+        "n_axial" => j_int(c.n_axial),
+        "n_radial" => j_int(c.n_radial),
+    )
+end
+
+function _chamber_from_json(o::JsonVal)::ChamberSpec
+    ch = default_chamber(; enabled = j_bool_field(o, "enabled", false))
+    ch.radius = j_f64_field(o, "radius", ch.radius)
+    ch.half_length = j_f64_field(o, "half_length", ch.half_length)
+    ch.inner_radius = j_f64_field(o, "inner_radius", ch.inner_radius)
+    ch.screen_ef = j_bool_field(o, "screen_ef", ch.screen_ef)
+    ch.resistivity = j_f64_field(o, "resistivity", ch.resistivity)
+    ch.wall_thickness = j_f64_field(o, "wall_thickness", ch.wall_thickness)
+    ch.time_ms = j_f64_field(o, "time_ms", ch.time_ms)
+    ch.n_axial = Int32(clamp(j_i64_field(o, "n_axial", Int64(20)), Int64(6), Int64(120)))
+    ch.n_radial = Int32(clamp(j_i64_field(o, "n_radial", Int64(10)), Int64(0), Int64(60)))
+    return ch
+end
+
 function save_project_json(path::String, scene::TopologyScene)::Bool
     parent = dirname(abspath(path))
     isdir(parent) || mkpath(parent)
@@ -57,6 +86,7 @@ function save_project_json(path::String, scene::TopologyScene)::Bool
         "bmax" => _vec3_json(scene.bmax),
         "roi_min" => _vec3_json(scene.roi_min),
         "roi_max" => _vec3_json(scene.roi_max),
+        "chamber" => _chamber_to_json(scene.chamber),
         "sources" => j_arr(srcs),
     )
     open(path, "w") do io
@@ -96,6 +126,13 @@ function load_project_json(path::String, scene::TopologyScene)::Tuple{Bool, Stri
         end
         scene.selected_source = isempty(scene.sources) ? Int32(0) : Int32(1)
     end
+    ch_obj = j_get(root, "chamber")
+    if ch_obj.kind == J_OBJ
+        scene.chamber = _chamber_from_json(ch_obj)
+    else
+        scene.chamber = default_chamber(; enabled = false)
+    end
+    update_chamber_cache!(scene)
     return true, ""
 end
 
@@ -275,6 +312,35 @@ function generate_julia_script(scene::TopologyScene)::String
         println(io, "field = ", names[1])
     else
         println(io, "field = CompositeField((", join(names, ", "), "))")
+    end
+    ch = scene.chamber
+    if ch.enabled
+        write(io, "chamber = ConductingCylinder(")
+        print(io, ch.radius); write(io, ", "); print(io, ch.half_length)
+        write(io, "; inner_radius = "); print(io, ch.inner_radius)
+        write(io, ", n_axial = "); print(io, Int(ch.n_axial))
+        write(io, ", n_radial = "); print(io, Int(ch.n_radial))
+        write(io, ", resistivity = "); print(io, ch.resistivity)
+        write(io, ", wall_thickness = "); print(io, ch.wall_thickness)
+        println(io, ")")
+        enabled_srcs = [s for s in scene.sources if s.enabled]
+        is_single_flare = length(enabled_srcs) == 1 &&
+            enabled_srcs[1].kind == SRC_FLARE && !scene.use_custom_expr
+        if ch.time_ms > 0.0 && ch.resistivity > 0.0
+            t_end = ch.time_ms * 1.0e-3
+            write(io, "ecf = solve_eddy_currents(chamber, field, _ -> 1.0, ")
+            write(io, "range(0.0, "); print(io, t_end); write(io, "; length = 13); ")
+            if is_single_flare
+                write(io, "screen_ef = "); print(io, ch.screen_ef); write(io, ", ")
+            end
+            println(io, "initial_currents = :flux_conserving)")
+            write(io, "field = Magnetostatics.at(ecf, "); print(io, t_end); println(io, ")")
+        elseif is_single_flare
+            write(io, "field = solve(chamber, field; screen_ef = ")
+            print(io, ch.screen_ef); println(io, ")")
+        else
+            println(io, "field = solve(chamber, field)")
+        end
     end
     ctr = Vec3(
         0.5 * (scene.roi_min.x + scene.roi_max.x),

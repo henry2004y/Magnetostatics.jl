@@ -81,6 +81,18 @@
             # Discretize loop
             discretize_loop(1.0, 10, 1.0)
             discretize_loop(loop, 10)
+
+            # ConductingCylinder ideal and resistive eddy currents
+            bc_cyl = ConductingCylinder(
+                1.15, 0.6; n_axial = 8, n_radial = 4,
+                resistivity = 7.2e-7, wall_thickness = 9.4e-3
+            )
+            fl = FLARECoils()
+            solve(bc_cyl, fl; screen_ef = false)
+            solve_eddy_currents(
+                bc_cyl, fl, t -> 1.0, range(0.0, 1.0e-3; length = 3);
+                initial_currents = :flux_conserving
+            )
         end
     end
 end

@@ -103,10 +103,12 @@ function _worker_refresh_plot!(ws::WorkerBridgeState)::Nothing
         res_task, _safe_worker_view_id(ws.scalars[WSCAL_VIEW_MODE]),
     )
     empty!(ws.series_views)
-    lbl1 = res_task == WORKER_TASK_CONDUCTING_SPHERE ? "|B_total| [T]" : "Solved |B| [T]"
+    is_cond = res_task == WORKER_TASK_CONDUCTING_SPHERE ||
+        res_task == WORKER_TASK_CONDUCTING_CYLINDER
+    lbl1 = is_cond ? "|B_total| [T]" : "Solved |B| [T]"
     lbl2 = if worker_task_has_uncertainty(res_task) && res_view == WORKER_VIEW_SIGMA
         "σ|B| [T]"
-    elseif res_task == WORKER_TASK_CONDUCTING_SPHERE
+    elseif is_cond
         "Incident |B_inc| [T]"
     else
         "True / Ref [T]"

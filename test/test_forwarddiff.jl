@@ -62,6 +62,10 @@ end
         )
         cub_axis = CuboidMagnet(SA[0.6, 1.0, 1.4], SA[2.0e5, -1.0e5, 4.0e5])
         flare_g = FLARECoils(; I_ef = 20.0e3, I_p = 5.0e3, B_guide = 0.05)
+        ch_flare = solve(
+            ConductingCylinder(1.15, 0.6; n_axial = 12, n_radial = 6), flare_g;
+            screen_ef = false
+        )
         iw = InfiniteWire(15.0, 0.4, SA[0.0, 0.0, 0.0], SA[0.2, 0.1, 1.0])
         sp_off = ScrewPinch(25.0, 0.4, 0.8; center = SA[0.05, -0.05])
 
@@ -101,6 +105,7 @@ end
             (GoldHoyleFluxTube(1.3, 0.9; center = SA[0.1, -0.2]), r_gen, true, true, true),
             (FLARECoils(; I_ef = 20.0e3, I_p = 5.0e3), r_gen, true, true, true),
             (flare_g, r_gen, true, true, true),
+            (ch_flare, SA[0.55, 0.25, 0.15], true, true, true),
             (TokamakCoils(0.5, 1.0, 1.0e3, 0.0), r_gen, false, false, true),
             (TokamakCoils(0.5, 1.0, 1.0e3, 500.0), r_gen, false, false, false),
             (tok_prof, r_tok, false, false, true),
@@ -143,8 +148,10 @@ end
                 sol_thick,
                 cyl,
                 flare_g,
+                ch_flare,
             )
-            pt = f_flux isa SolovevEquilibrium ? r_cyl : r_gen
+            pt = f_flux isa SolovevEquilibrium ? r_cyl :
+                (f_flux isa ConductingChamberField ? SA[0.55, 0.25, 0.15] : r_gen)
             g = ForwardDiff.gradient(r -> poloidal_flux(f_flux, r), pt)
             @test all(isfinite, g)
         end

@@ -140,6 +140,41 @@ function _draw_circle3d!(
     return nothing
 end
 
+function _draw_chamber3d!(
+        list::DrawList, p::_Proj3D, ch::ChamberSpec, light::Bool,
+    )::Nothing
+    ch.enabled || return nothing
+    col = light ? rgba(51, 65, 85, 165) : rgba(148, 163, 184, 145)
+    col_mid = light ? rgba(71, 85, 105, 100) : rgba(148, 163, 184, 85)
+    zh = Vec3(0.0, 0.0, 1.0)
+    rw = ch.radius
+    zw = ch.half_length
+    _draw_circle3d!(list, p, Vec3(0.0, 0.0, zw), zh, rw, col, 1.6f0)
+    _draw_circle3d!(list, p, Vec3(0.0, 0.0, -zw), zh, rw, col, 1.6f0)
+    _draw_circle3d!(list, p, Vec3(0.0, 0.0, 0.0), zh, rw, col_mid, 1.0f0)
+    for k in 0:7
+        th = 2.0 * Float64(pi) * Float64(k) / 8.0
+        st, ct = sincos(th)
+        _seg3d!(
+            list, p, Vec3(rw * ct, rw * st, -zw), Vec3(rw * ct, rw * st, zw), col_mid, 1.0f0
+        )
+    end
+    if ch.inner_radius > 0.0
+        ri = ch.inner_radius
+        _draw_circle3d!(list, p, Vec3(0.0, 0.0, zw), zh, ri, col, 1.3f0)
+        _draw_circle3d!(list, p, Vec3(0.0, 0.0, -zw), zh, ri, col, 1.3f0)
+        for k in 0:3
+            th = 0.5 * Float64(pi) * Float64(k)
+            st, ct = sincos(th)
+            _seg3d!(
+                list, p, Vec3(ri * ct, ri * st, -zw),
+                Vec3(ri * ct, ri * st, zw), col_mid, 1.0f0
+            )
+        end
+    end
+    return nothing
+end
+
 function _draw_source3d!(
         list::DrawList, p::_Proj3D, s::SourceSpec, is_sel::Bool, light::Bool,
     )::Nothing
@@ -254,6 +289,8 @@ function draw_viewport3d!(
     if show_roi
         _draw_box3d!(list, p, scene.roi_min, scene.roi_max, rgba(52, 211, 153, 190), 1.3f0)
     end
+
+    _draw_chamber3d!(list, p, scene.chamber, light)
 
     lb_min = Inf
     lb_max = -Inf

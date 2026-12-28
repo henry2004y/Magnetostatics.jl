@@ -11,6 +11,7 @@ include(joinpath(@__DIR__, "..", "..", "src", "worker_protocol.jl"))
 export WorkerEngineState, worker_handle_step!, run_worker_loop
 export mg_shm_spec, WORKER_TASK_RECON_AXI, WORKER_TASK_RECON_3D, WORKER_TASK_RECON_GSR
 export WORKER_TASK_FFT, WORKER_TASK_POISSON, WORKER_TASK_CONDUCTING_SPHERE
+export WORKER_TASK_CONDUCTING_CYLINDER
 export WORKER_VIEW_RECON, WORKER_VIEW_ERROR, WORKER_VIEW_SIGMA
 export WPARAM_TASK, WPARAM_REG, WPARAM_GRID_N, WPARAM_NOISE
 export WPARAM_LENGTH_SCALE, WPARAM_VIEW_MODE, WACT_SOLVE
@@ -586,6 +587,71 @@ function _solve_conducting_sphere!(b::Strata.ShmBridge, st::WorkerEngineState)::
     return "ConductingSphere done: $(npatches) patches in $(_fmt_num(dt_ms)) ms"
 end
 
+function _solve_conducting_cylinder!(b::Strata.ShmBridge, st::WorkerEngineState)::String
+    t0 = time_ns()
+    n_ax = clamp(Int(st.grid_n) * 2, 16, 48)
+    n_rad = clamp(Int(st.grid_n), 8, 24)
+    bc = ConductingCylinder(
+        1.15, 0.6; n_axial = n_ax, n_radial = n_rad,
+        resistivity = 7.2e-7, wall_thickness = 9.4e-3,
+    )
+    flare = FLARECoils(;
+        R_pf = 0.75, z_pf = 0.4, I_pf = 45.0e3,
+        R_ef = 1.3, z_ef = 0.7, I_ef = 12.0e3,
+        R_p = 0.75, I_p = 15.0e3,
+    )
+    taus = wall_time_constants(bc)
+    tau1_ms = taus[1] * 1.0e3
+    t_soak = max(0.0, (st.length_scale - 0.7) * 0.02)
+    field = if t_soak > 1.0e-6
+        ecf = solve_eddy_currents(
+            bc, flare, _ -> 1.0, range(0.0, t_soak; length = 13);
+            screen_ef = false, initial_currents = :flux_conserving,
+        )
+        Magnetostatics.at(ecf, t_soak)
+    else
+        solve(bc, flare; screen_ef = false)
+    end
+    mesh = field.wall_currents.mesh
+    M_w = Magnetostatics._mutual_flux_matrix(mesh)
+    flare_fast = FLARECoils(;
+        R_pf = 0.75, z_pf = 0.4, I_pf = 45.0e3,
+        R_ef = 1.3, z_ef = 0.7, I_ef = 0.0,
+        R_p = 0.75, I_p = 15.0e3,
+    )
+    psi_inc_w = Magnetostatics._incident_flux_vector(flare_fast, mesh)
+    psi_inc_max = max(maximum(abs, psi_inc_w), 1.0e-12)
+    psi_res = M_w * field.wall_currents.currents + psi_inc_w
+    rms_w = sqrt(sum(abs2, psi_res) / length(mesh.R)) / psi_inc_max
+    max_w = maximum(abs, psi_res) / psi_inc_max
+    gr = zeros(Float64, WORKER_TEX_W, WORKER_TEX_H)
+    ge = zeros(Float64, WORKER_TEX_W, WORKER_TEX_H)
+    gs = zeros(Float64, WORKER_TEX_W, WORKER_TEX_H)
+    rg = range(0.05, 1.5; length = WORKER_TEX_W)
+    zg = range(-0.85, 0.85; length = WORKER_TEX_H)
+    for j in 1:WORKER_TEX_H, i in 1:WORKER_TEX_W
+        pt = SA[rg[i], 0.0, zg[j]]
+        b_inc = flare(pt)
+        b_tot = field(pt)
+        b_ind = b_tot - b_inc
+        gr[i, j] = min(norm(b_tot), 0.25)
+        ge[i, j] = min(norm(b_ind), 0.25)
+        gs[i, j] = min(norm(b_inc), 0.25)
+    end
+    max_ind = maximum(ge)
+    cx = collect(range(0.2, 1.4; length = WORKER_SERIES_LEN))
+    cy1 = [min(norm(field(SA[r, 0.0, 0.0])), 0.25) for r in cx]
+    cy2 = [min(norm(flare(SA[r, 0.0, 0.0])), 0.25) for r in cx]
+    dt_ms = (time_ns() - t0) * 1.0e-6
+    npanels = length(mesh.R)
+    _write_result!(
+        b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_w, max_w, max_ind, rms_w, npanels,
+        "τ₁", _fmt_num(tau1_ms), "ms",
+    )
+    return "ConductingCylinder done: $(npanels) rings, τ₁=$(_fmt_num(tau1_ms)) ms " *
+        "in $(_fmt_num(dt_ms)) ms"
+end
+
 function _apply_cmd!(st::WorkerEngineState, cmd::Strata.ShmCommand)::Nothing
     if cmd.kind == Strata.SHM_CMD_SET_PARAM
         if cmd.param_id == WPARAM_TASK
@@ -638,8 +704,10 @@ function worker_handle_step!(st::WorkerEngineState, b::Strata.ShmBridge)::Bool
             _solve_fft!(b, st)
         elseif st.task_id == WORKER_TASK_POISSON
             _solve_poisson!(b, st)
-        else
+        elseif st.task_id == WORKER_TASK_CONDUCTING_SPHERE
             _solve_conducting_sphere!(b, st)
+        else
+            _solve_conducting_cylinder!(b, st)
         end
         Strata.shm_push_log!(b, msg)
     catch err

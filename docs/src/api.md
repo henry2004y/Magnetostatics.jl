@@ -103,10 +103,24 @@ OpenBoundary
 PeriodicBoundary
 ConductingWall
 ConductingSphere
+ConductingCylinder
+AxisymmetricWallMesh
+AxisymmetricSurfaceCurrent
+ConductingChamberField
+EddyCurrentField
 PrescribedBoundary
 multipole_boundary
 sphere_mesh
+cylinder_mesh
+in_chamber
+chamber_outline
 compute_surface_current
+surface_current_density
+solve_eddy_currents
+wall_time_constants
+wall_currents
+ohmic_power
+magnetic_energy
 image_source
 ```
 

@@ -59,7 +59,21 @@ using Test
         @test 0.0 < app_m.metrics.loss_cone_deg < 90.0
 
         app_f = AppState(; preset_id = Int32(5))
+        @test app_f.scene.chamber.enabled
+        @test app_f.scene.chamber.tau1_ms > 0.0
         @test any(np -> np.is_poloidal && np.kind === :X_point, app_f.nulls)
+
+        # Toggling vacuum chamber and resistive pulse time updates field
+        b_ch = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        app_f.scene.chamber.time_ms = 20.0
+        update_chamber_cache!(app_f.scene)
+        b_soak = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        app_f.scene.chamber.enabled = false
+        update_chamber_cache!(app_f.scene)
+        b_free = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        @test MagnetostaticsGUI.vnorm(b_ch - b_free) > 1.0e-4
+        @test MagnetostaticsGUI.vnorm(b_soak - b_free) <
+            MagnetostaticsGUI.vnorm(b_ch - b_free)
 
         app_s = AppState(; preset_id = Int32(6))
         @test any(np -> np.is_poloidal && np.kind === :O_point, app_s.nulls)
@@ -142,11 +156,14 @@ using Test
             @test filesize(vtp_p) > 500
             @test filesize(csv_p) > 200
             @test occursin("FLARECoils", read(jl_p, String))
+            @test occursin("ConductingCylinder", read(jl_p, String))
 
             scene2 = TopologyScene(; preset_id = Int32(1))
             ok, err = load_project_json(json_p, scene2)
             @test ok && isempty(err)
             @test scene2.preset_id == Int32(5)
+            @test scene2.chamber.enabled
+            @test scene2.chamber.radius ≈ app.scene.chamber.radius
             @test length(scene2.sources) == length(app.scene.sources)
             @test MagnetostaticsGUI.vnorm(
                 eval_b(scene2, Vec3(0.75, 0.0, 0.1)) -
@@ -257,6 +274,7 @@ using Test
         @test !worker_task_has_uncertainty(WORKER_TASK_FFT)
         @test !worker_task_has_uncertainty(WORKER_TASK_POISSON)
         @test !worker_task_has_uncertainty(WORKER_TASK_CONDUCTING_SPHERE)
+        @test !worker_task_has_uncertainty(WORKER_TASK_CONDUCTING_CYLINDER)
 
         gsr_views = worker_task_view_names(WORKER_TASK_RECON_GSR)
         @test gsr_views[3] == "Flux |A|"
@@ -266,6 +284,8 @@ using Test
         @test worker_normalize_view(WORKER_TASK_FFT, WORKER_VIEW_SIGMA) ==
             WORKER_VIEW_RECON
         @test worker_task_view_names(WORKER_TASK_CONDUCTING_SPHERE) ==
+            String["Total |B|", "Induced |B_ind|", "Incident |B_inc|"]
+        @test worker_task_view_names(WORKER_TASK_CONDUCTING_CYLINDER) ==
             String["Total |B|", "Induced |B_ind|", "Incident |B_inc|"]
 
         app = AppState(; preset_id = Int32(1), sidebar_tab = Int32(5))
@@ -277,6 +297,10 @@ using Test
                 (WORKER_TASK_RECON_AXI, WORKER_VIEW_SIGMA, "σ|B| [T]"),
                 (WORKER_TASK_FFT, WORKER_VIEW_SIGMA, "True / Ref [T]"),
                 (WORKER_TASK_CONDUCTING_SPHERE, WORKER_VIEW_SIGMA, "Incident |B_inc| [T]"),
+                (
+                    WORKER_TASK_CONDUCTING_CYLINDER, WORKER_VIEW_SIGMA,
+                    "Incident |B_inc| [T]",
+                ),
             )
             sc = Strata.shm_writer_scalars(wb)
             sc[1] = Float64(tid)

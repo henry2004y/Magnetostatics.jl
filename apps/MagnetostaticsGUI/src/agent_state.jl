@@ -9,7 +9,7 @@ function copy_scene(s::TopologyScene)::TopologyScene
     return TopologyScene(
         s.preset_id, srcs, s.selected_source, s.use_custom_expr,
         s.expr_code, s.expr_prog, s.expr_ok, s.expr_err,
-        s.bmin, s.bmax, s.roi_min, s.roi_max,
+        s.bmin, s.bmax, s.roi_min, s.roi_max, copy_chamber(s.chamber),
     )
 end
 

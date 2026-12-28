@@ -4,6 +4,7 @@ const WORKER_TASK_RECON_GSR = Int32(3)
 const WORKER_TASK_FFT = Int32(4)
 const WORKER_TASK_POISSON = Int32(5)
 const WORKER_TASK_CONDUCTING_SPHERE = Int32(6)
+const WORKER_TASK_CONDUCTING_CYLINDER = Int32(7)
 
 const WORKER_TASK_NAMES = String[
     "Axisymmetric Recon",
@@ -12,6 +13,7 @@ const WORKER_TASK_NAMES = String[
     "FFTSolver 3D",
     "PoissonSolver DST",
     "Conducting Sphere",
+    "Conducting Cylinder",
 ]
 
 const WORKER_VIEW_RECON = Int32(1)
@@ -108,7 +110,8 @@ function worker_task_view_names(task_id::Int32)::Vector{String}
         return WORKER_VIEW_NAMES_GSR
     elseif task_id == WORKER_TASK_FFT || task_id == WORKER_TASK_POISSON
         return WORKER_VIEW_NAMES_GRID
-    elseif task_id == WORKER_TASK_CONDUCTING_SPHERE
+    elseif task_id == WORKER_TASK_CONDUCTING_SPHERE ||
+            task_id == WORKER_TASK_CONDUCTING_CYLINDER
         return WORKER_VIEW_NAMES_SPHERE
     end
     return WORKER_VIEW_NAMES_RECON

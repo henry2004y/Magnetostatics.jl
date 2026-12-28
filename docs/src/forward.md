@@ -18,7 +18,10 @@ If the inputs are measured fields rather than known sources, start with
 | Wire, loop, solenoid, or analytical field for a vector potential | [`VectorPotential`](@ref), [`vector_potential`](@ref) | Source-dependent potential representation | [Current loop](examples/current_loop.md), [Biot-Savart solver](@ref biot_savart_example) |
 
 Boundary types are not interchangeable options for every solver. Check the
-selected [`solve`](@ref) method before supplying a boundary. The
+selected [`solve`](@ref) method before supplying a boundary. For axisymmetric
+sources and coils (such as [`FLARECoils`](@ref)), [`ConductingCylinder`](@ref)
+provides both ideal flux conservation and finite-resistivity time-dependent
+eddy-current evolution ([`solve_eddy_currents`](@ref)). The
 [Biot-Savart example](@ref biot_savart_example) covers image-source, periodic,
 and surface-current constructions for supported boundaries.
 

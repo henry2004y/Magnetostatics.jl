@@ -85,6 +85,98 @@ struct ConductingSphere{T <: AbstractFloat} <: AbstractBoundary
 end
 
 """
+    ConductingCylinder{T <: AbstractFloat} <: AbstractBoundary
+
+Perfectly-conducting or finite-resistivity axisymmetric cylindrical vacuum chamber
+boundary condition solved via a 1D axisymmetric ring boundary-element method
+(Ring-BEM).
+
+The chamber is centered at `center` with axis along `z`. Setting `n_radial = 0`
+models an open cylindrical shell without endcaps. Setting `inner_radius > 0` adds
+a coaxial inner conducting center column. Setting `resistivity > 0` enables
+finite-resistivity time-dependent eddy-current evolution via
+[`solve_eddy_currents`](@ref) and eigenmode decay times via
+[`wall_time_constants`](@ref).
+
+# Fields
+- `center::SVector{3, T}`: chamber center [m].
+- `radius::T`: outer cylinder radius [m].
+- `half_length::T`: axial half-length [m] (endcaps at `center[3] ± half_length`).
+- `inner_radius::T`: optional inner column radius [m] (`0` for no center column).
+- `n_axial::Int`: number of axial panels along the cylindrical wall(s).
+- `n_radial::Int`: number of radial panels per endcap (`0` for open cylinder).
+- `resistivity::T`: wall electrical resistivity [Ω·m] (`0` for ideal conductor).
+- `wall_thickness::T`: wall thickness [m].
+"""
+struct ConductingCylinder{T <: AbstractFloat} <: AbstractBoundary
+    center::SVector{3, T}
+    radius::T
+    half_length::T
+    inner_radius::T
+    n_axial::Int
+    n_radial::Int
+    resistivity::T
+    wall_thickness::T
+
+    function ConductingCylinder(
+            center::AbstractVector,
+            radius::Real,
+            half_length::Real;
+            inner_radius::Real = 0.0,
+            n_axial::Int = 40,
+            n_radial::Int = 20,
+            resistivity::Real = 0.0,
+            wall_thickness::Real = 0.01
+        )
+        length(center) >= 3 || throw(ArgumentError("center must have 3 components"))
+        radius > 0 || throw(ArgumentError("radius must be positive"))
+        half_length > 0 || throw(ArgumentError("half_length must be positive"))
+        0 <= inner_radius < radius ||
+            throw(ArgumentError("inner_radius must satisfy 0 <= inner_radius < radius"))
+        n_axial >= 2 || throw(ArgumentError("n_axial must be >= 2"))
+        n_radial >= 0 || throw(ArgumentError("n_radial must be >= 0"))
+        resistivity >= 0 || throw(ArgumentError("resistivity must be >= 0"))
+        wall_thickness > 0 || throw(ArgumentError("wall_thickness must be positive"))
+        T = float(
+            promote_type(
+                eltype(center), typeof(radius), typeof(half_length),
+                typeof(inner_radius), typeof(resistivity), typeof(wall_thickness)
+            )
+        )
+        return new{T}(
+            SVector{3, T}(center[1], center[2], center[3]),
+            T(radius),
+            T(half_length),
+            T(inner_radius),
+            n_axial,
+            n_radial,
+            T(resistivity),
+            T(wall_thickness)
+        )
+    end
+end
+
+function ConductingCylinder(
+        radius::Real,
+        half_length::Real;
+        center::AbstractVector = SVector(0.0, 0.0, 0.0),
+        inner_radius::Real = 0.0,
+        n_axial::Int = 40,
+        n_radial::Int = 20,
+        resistivity::Real = 0.0,
+        wall_thickness::Real = 0.01
+    )
+    return ConductingCylinder(
+        center, radius, half_length;
+        inner_radius = inner_radius,
+        n_axial = n_axial,
+        n_radial = n_radial,
+        resistivity = resistivity,
+        wall_thickness = wall_thickness
+    )
+end
+
+"""
     PrescribedBoundary{F} <: AbstractBoundary
 
 Dirichlet-type background boundary condition: a prescribed magnetic field
