@@ -1726,10 +1726,12 @@ end
 function _odil_finalize(
         z_final::Vector{T},
         r_final::Vector{T},
+        J_final::SparseMatrixCSC{T, Int},
         ctx::_Flux2DCtx{T},
         meta,
         converged::Bool,
         level_iters::Vector{Int},
+        store_covariance::Bool,
     ) where {T}
     sc_ = ctx.scales
     psi = sc_.psi_offset .+ sc_.psi_scale .* reshape(z_final[1:ctx.n_psi], ctx.n1, ctx.n2)
@@ -1828,6 +1830,7 @@ function _odil_finalize(
     end
     weighted_rms = w_obs_cnt == 0 ? nothing : sqrt(w_obs_sq / T(w_obs_cnt))
 
+    covariance = store_covariance ? _build_odil_cov_2d(J_final, ctx) : nothing
     diagnostics = (;
         converged,
         iterations = sum(level_iters),
@@ -1845,6 +1848,7 @@ function _odil_finalize(
         grid_size = ctx.state.grid_size,
         geometry = ctx.state.geometry,
         physics = ctx.physics_name,
+        covariance,
     )
     return FluxField2D(
         ctx.state.geometry,

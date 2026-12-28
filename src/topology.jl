@@ -562,9 +562,11 @@ end
 """
     field_covariance(field, pos) -> SMatrix{3, 3}
 
-Return the `3 × 3` linear-Gaussian prediction covariance matrix `Cov(B(pos))` at Cartesian
-position `pos` for a [`FieldReconstruction3D`](@ref) or
-[`AxisymmetricFieldReconstruction`](@ref) reconstructed with `store_covariance = true`.
+Return the `3 × 3` prediction covariance matrix `Cov(B(pos))` at Cartesian position `pos`
+(or cylindrical `(R, Z)` for axisymmetric 2D fields) for a [`FieldReconstruction3D`](@ref),
+[`AxisymmetricFieldReconstruction`](@ref), [`FluxField2D`](@ref),
+[`ScalarPotentialField3D`](@ref), or [`VectorPotentialField3D`](@ref) solved with
+`store_covariance = true`.
 """
 function field_covariance(field::FieldReconstruction3D{T}, pos) where {T}
     Σ_c = _require_covariance(field)

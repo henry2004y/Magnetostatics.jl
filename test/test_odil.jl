@@ -644,7 +644,7 @@ end
         H_sing, [1.0, 1.0], [0.0, 0.0], 0.0, UMFPACKFactorization()
     )
     @test !ok_lu
-    _, _, conv_bad, _ = Magnetostatics._solve_odil_lm(
+    _, _, _, conv_bad, _ = Magnetostatics._solve_odil_lm(
         [0.0], _FailingLMContext(1, 1); maxiters = 30, abstol = 1.0e-9, reltol = 1.0e-9
     )
     @test !conv_bad

@@ -571,7 +571,7 @@ end
     @test !ok_fail && !tol_fail
 
     # Nonlinear matrix-free PCG inside _solve_odil_lm
-    z_nl, _, conv_nl, _ = Magnetostatics._solve_odil_lm(
+    z_nl, _, _, conv_nl, _ = Magnetostatics._solve_odil_lm(
         [2.0, 0.0],
         _TinyMFNonlinearCtx(2, 2);
         maxiters = 30,
@@ -583,7 +583,7 @@ end
 
     # Linear fast path checks undamped gradient and falls through to LM refinement
     A_wk = sparse([1, 2], [1, 2], [1.0, 1.0e-5], 2, 2)
-    z_lin, _, conv_lin, iters_lin = Magnetostatics._solve_odil_lm(
+    z_lin, _, _, conv_lin, iters_lin = Magnetostatics._solve_odil_lm(
         [0.0, 0.0],
         _TinyLinearFallbackCtx(2, 2, A_wk, [1.0, 1.0e-5]);
         maxiters = 20,

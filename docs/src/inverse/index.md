@@ -14,7 +14,7 @@ The package currently provides three physically distinct models:
 | [`reconstruct_axisymmetric_field`](@ref) | Spatial probes at `(R, Z)` with cylindrical `(B_R, B_phi, B_Z)` components | Azimuthal symmetry about the z axis; pressure balance is not enforced | [Axisymmetric guide](@ref inverse_axisymmetric), [FLARE](@ref flare_example) |
 | [`reconstruct_field_3d`](@ref) | Cartesian vector and/or directional field probes | No spatial symmetry; a divergence-free representation, not pressure balance | [3D guide](@ref inverse_3d), [tilted coil](@ref reconstruction3d_example) |
 | [`reconstruct_grad_shafranov`](@ref) | Magnetic-field and isotropic thermal-pressure time series, supplied invariant axis and crossing velocity | Planar translational invariance and magnetohydrostatic balance | [Spacecraft GSR guide](@ref inverse_gsr), [mock crossing](@ref grad_shafranov_example) |
-| [`ODILSolver`](@ref) / [`ODILProblem`](@ref) | Modular observation sets (`FieldObservations`, `DirectionalObservations`, `FluxObservations`, `PressureObservations`, `CurrentObservations`) | Extensible state + optional PDE (`physics = nothing` for kinematic `∇·B = 0` fits): 2D [`FluxGrid2D`](@ref) with `nothing`, [`VacuumModel`](@ref), or [`GradShafranovModel`](@ref); 3D [`ScalarPotentialGrid3D`](@ref) with [`VacuumModel`](@ref); 3D [`VectorPotentialGrid3D`](@ref) with `nothing`, [`VacuumModel`](@ref), or [`ForceFreeModel`](@ref) | [API Reference](@ref) |
+| [`ODILSolver`](@ref) / [`ODILProblem`](@ref) | Modular observation sets (`FieldObservations`, `DirectionalObservations`, `FluxObservations`, `PressureObservations`, `CurrentObservations`) | Extensible state + optional PDE (`physics = nothing` for kinematic `∇·B = 0` fits): 2D [`FluxGrid2D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`GradShafranovModel`](@ref), or [`CustomPDEModel`](@ref); 3D [`ScalarPotentialGrid3D`](@ref) with [`VacuumModel`](@ref) or [`CustomPDEModel`](@ref); 3D [`VectorPotentialGrid3D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`ForceFreeModel`](@ref), or [`CustomPDEModel`](@ref). Load `ForwardDiff` for [`CustomPDEModel`](@ref) and pass `store_covariance = true` for [`field_covariance`](@ref) | [API Reference](@ref) |
 
 An axisymmetric fit is not a cheaper general 3D model: applying it to a tilted
 coil or non-axisymmetric boundary discards real structure. Spacecraft GSR is
@@ -61,9 +61,9 @@ the entire boundary. Neither infers a wall condition from the reconstruction box
   continuation width, spatial degree, and step size.
 - Inspect available diagnostics and warnings. All three reconstruction types expose
   `field.diagnostics`; training residuals are not by themselves calibrated posterior
-  uncertainty estimates, though [`reconstruct_axisymmetric_field`](@ref) and
-  [`reconstruct_field_3d`](@ref) support `store_covariance = true` with
-  [`field_covariance`](@ref) for conditional linear-Gaussian noise propagation.
+  uncertainty estimates, though [`reconstruct_axisymmetric_field`](@ref), [`reconstruct_field_3d`](@ref), and
+  [`ODILSolver`](@ref) support `store_covariance = true` with
+  [`field_covariance`](@ref) for conditional Gaussian noise propagation.
 - Inspect magnetic topology using [`field_jacobian`](@ref),
   [`classify_magnetic_null`](@ref), [`locate_magnetic_null`](@ref), and
   [`locate_poloidal_critical_point`](@ref).

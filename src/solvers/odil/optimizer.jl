@@ -192,7 +192,7 @@ function _solve_odil_lm(
                     g = J' * r
                     lin_iters = 1
                     if tol_met && norm(g, Inf) <= max(abstol, reltol) * g_scale
-                        return z, r, true, 1
+                        return z, r, J, true, 1
                     end
                 end
             end
@@ -210,7 +210,7 @@ function _solve_odil_lm(
                         g = J' * r
                         lin_iters = 1
                         if norm(g, Inf) <= max(abstol, reltol) * g_scale
-                            return z, r, true, 1
+                            return z, r, J, true, 1
                         end
                     end
                     break
@@ -291,7 +291,7 @@ function _solve_odil_lm(
             lambda > T(1.0e16) && break
         end
     end
-    return z, r, converged, iters
+    return z, r, J, converged, iters
 end
 
 """
@@ -310,6 +310,7 @@ function solve(solver::ODILSolver, prob::ODILProblem)
     reltol = T(solver.reltol)
     ctx_prev = nothing
     r_final = T[]
+    J_final = nothing
     level_iters = Int[]
     converged = false
 
@@ -318,7 +319,7 @@ function solve(solver::ODILSolver, prob::ODILProblem)
             st_lvl, prob.physics, prob.observations, solver, scales, meta
         )
         z0 = lvl == 1 ? z_curr : _odil_prolongate_z(z_curr, ctx_prev, ctx)
-        z_sol, r_sol, conv, iters = _solve_odil_lm(
+        z_sol, r_sol, J_sol, conv, iters = _solve_odil_lm(
             z0,
             ctx;
             maxiters = solver.maxiters,
@@ -328,9 +329,19 @@ function solve(solver::ODILSolver, prob::ODILProblem)
         )
         z_curr = z_sol
         r_final = r_sol
+        J_final = J_sol
         ctx_prev = ctx
         converged = conv
         push!(level_iters, iters)
     end
-    return _odil_finalize(z_curr, r_final, ctx_prev, meta, converged, level_iters)
+    return _odil_finalize(
+        z_curr,
+        r_final,
+        J_final,
+        ctx_prev,
+        meta,
+        converged,
+        level_iters,
+        solver.store_covariance,
+    )
 end

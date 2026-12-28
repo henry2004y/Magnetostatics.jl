@@ -784,10 +784,12 @@ end
 function _odil_finalize(
         z_final::Vector{T},
         r_final::Vector{T},
+        J_final::SparseMatrixCSC{T, Int},
         ctx::_ScalarPot3DCtx{T},
         meta,
         converged::Bool,
         level_iters::Vector{Int},
+        store_covariance::Bool,
     ) where {T}
     sc = ctx.scales
     phi = sc.phi_offset .+ sc.phi_scale .* reshape(z_final, ctx.n1, ctx.n2, ctx.n3)
@@ -806,6 +808,8 @@ function _odil_finalize(
     n_obs = nf + nd
     weighted_rms = n_obs == 0 ? nothing : norm(@view r_final[1:n_obs]) / sqrt(T(n_obs))
 
+    covariance = store_covariance ?
+        _build_odil_cov_3d(J_final, ctx, sc.phi_scale) : nothing
     diagnostics = (;
         converged,
         iterations = sum(level_iters),
@@ -817,6 +821,7 @@ function _odil_finalize(
         potential_range = extrema(phi),
         grid_size = ctx.state.grid_size,
         physics = :vacuum,
+        covariance,
     )
     return ScalarPotentialField3D(ctx.xs, ctx.ys, ctx.zs, phi, coeffs, diagnostics)
 end
@@ -1032,7 +1037,7 @@ function _vec3d_warm_start(
     ) where {T}
     ctx_ws = _build_vec3d_ctx(state0, ws_mode, zero(T), solver, scales, data)
     z0 = zeros(T, ctx_ws.n_unknowns)
-    z_sol, _, _, _ = _solve_odil_lm(
+    z_sol, _, _, _, _ = _solve_odil_lm(
         z0,
         ctx_ws;
         maxiters = min(solver.maxiters, 20),
@@ -1487,10 +1492,12 @@ end
 function _odil_finalize(
         z_final::Vector{T},
         r_final::Vector{T},
+        J_final::SparseMatrixCSC{T, Int},
         ctx::_VectorPot3DCtx{T},
         meta,
         converged::Bool,
         level_iters::Vector{Int},
+        store_covariance::Bool,
     ) where {T}
     sc = ctx.scales
     A = Array{T, 4}(undef, 3, ctx.n1, ctx.n2, ctx.n3)
@@ -1532,6 +1539,8 @@ function _odil_finalize(
     n_obs = nf + nd + nj
     weighted_rms = n_obs == 0 ? nothing : norm(@view r_final[1:n_obs]) / sqrt(T(n_obs))
 
+    covariance = store_covariance ?
+        _build_odil_cov_3d(J_final, ctx, sc.A_scale) : nothing
     diagnostics = (;
         converged,
         iterations = sum(level_iters),
@@ -1545,6 +1554,7 @@ function _odil_finalize(
         alpha = alpha_out,
         grid_size = ctx.state.grid_size,
         physics = mode,
+        covariance,
     )
     return VectorPotentialField3D(ctx.xs, ctx.ys, ctx.zs, A, coeffs, diagnostics)
 end

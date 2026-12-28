@@ -156,6 +156,7 @@ VectorPotentialField3D
 VacuumModel
 GradShafranovModel
 ForceFreeModel
+CustomPDEModel
 ```
 
 ### Choosing a reconstruction model

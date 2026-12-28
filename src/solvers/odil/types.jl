@@ -390,12 +390,15 @@ end
 """
     ODILSolver(; levels = 3, pde_weight = 10.0, smoothness = 1.0e-5,
                profile_regularization = 1.0e-8, maxiters = 50,
-               abstol = 1.0e-9, reltol = 1.0e-9, linsolve = nothing) <: AbstractSolver
+               abstol = 1.0e-9, reltol = 1.0e-9, linsolve = nothing,
+               store_covariance = false) <: AbstractSolver
 
 Multiresolution sparse Levenberg-Marquardt solver for [`ODILProblem`](@ref).
 
 Uses SuiteSparse CHOLMOD on the damped normal equations when `linsolve === nothing`, or
-any `LinearSolve.jl` algorithm supplied via `linsolve`.
+any `LinearSolve.jl` algorithm supplied via `linsolve`. Set `store_covariance = true` to
+store the Gauss-Newton Laplace posterior covariance factor in `field.diagnostics.covariance`
+for use with [`field_covariance`](@ref).
 """
 struct ODILSolver{T <: AbstractFloat, ALG} <: AbstractSolver
     levels::Int
@@ -406,6 +409,7 @@ struct ODILSolver{T <: AbstractFloat, ALG} <: AbstractSolver
     abstol::T
     reltol::T
     linsolve::ALG
+    store_covariance::Bool
 end
 
 function ODILSolver(;
@@ -417,6 +421,7 @@ function ODILSolver(;
         abstol::Real = 1.0e-9,
         reltol::Real = 1.0e-9,
         linsolve = nothing,
+        store_covariance::Bool = false,
     )
     levels >= 1 || throw(ArgumentError("levels must be >= 1"))
     maxiters >= 1 || throw(ArgumentError("maxiters must be >= 1"))
@@ -447,6 +452,7 @@ function ODILSolver(;
         T(abstol),
         T(reltol),
         linsolve,
+        Bool(store_covariance),
     )
 end
 
@@ -523,4 +529,46 @@ function ForceFreeModel(; alpha = nothing)
         return ForceFreeModel{typeof(a)}(a)
     end
     throw(ArgumentError("alpha must be nothing, :free, or a finite real number"))
+end
+
+"""
+    CustomPDEModel(residual; params = nothing, scale = 1.0) <: AbstractPhysicsModel
+
+User-defined pointwise discrete PDE constraint for [`ODILProblem`](@ref), differentiated
+automatically via the `ForwardDiff` package extension (load `using ForwardDiff` before
+calling [`solve`](@ref)).
+
+`residual` accepts a local jet `NamedTuple` `s` (and optionally a parameter vector `p`
+when `params !== nothing`) and returns a scalar, tuple, or vector of PDE residual values
+enforced at every interior grid node:
+
+- [`FluxGrid2D`](@ref): `s = (; psi, dx, dy, dxx, dyy, laplacian, x, y)` where
+  `laplacian` is `Δ*ψ` for `:axisymmetric` and `∇²A` for `:planar`.
+- [`ScalarPotentialGrid3D`](@ref):
+  `s = (; phi, dx, dy, dz, dxx, dyy, dzz, laplacian, B, x, y, z)`.
+- [`VectorPotentialGrid3D`](@ref): `s = (; A, B, curlB, J, x, y, z)`.
+
+`scale` divides the raw residual to normalize its units relative to `pde_weight`.
+"""
+struct CustomPDEModel{F, T <: AbstractFloat, P <: Union{Nothing, Vector{T}}} <:
+    AbstractPhysicsModel
+    residual::F
+    params::P
+    scale::T
+end
+
+function CustomPDEModel(residual; params = nothing, scale::Real = 1.0)
+    isfinite(scale) && scale > 0 ||
+        throw(ArgumentError("scale must be finite and positive"))
+    if params === nothing
+        T = promote_type(Float64, typeof(scale))
+        return CustomPDEModel{typeof(residual), T, Nothing}(residual, nothing, T(scale))
+    end
+    params isa AbstractVector{<:Real} ||
+        throw(ArgumentError("params must be nothing or a vector of finite real numbers"))
+    isempty(params) && throw(ArgumentError("params must be non-empty"))
+    all(isfinite, params) || throw(ArgumentError("params must be finite"))
+    T = promote_type(Float64, eltype(params), typeof(scale))
+    p_T = Vector{T}(params)
+    return CustomPDEModel{typeof(residual), T, Vector{T}}(residual, p_T, T(scale))
 end
