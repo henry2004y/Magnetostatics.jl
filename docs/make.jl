@@ -33,6 +33,7 @@ makedocs(;
                 "Axisymmetric Reconstruction" => "inverse/axisymmetric.md",
                 "3D Reconstruction" => "inverse/three_dimensional.md",
                 "Spacecraft Grad-Shafranov" => "inverse/grad_shafranov.md",
+                "ODIL Inverse Solver" => "inverse/odil.md",
             ],
         ],
         "Examples" => [
@@ -66,6 +67,7 @@ makedocs(;
                 "Uncertainty and Hidden Topology" =>
                     "examples/reconstruction_uncertainty.md",
                 "Spacecraft GSR" => "examples/grad_shafranov.md",
+                "ODIL Inverse Reconstruction" => "examples/odil.md",
             ],
         ],
         "API Reference" => "api.md",

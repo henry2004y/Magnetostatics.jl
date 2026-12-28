@@ -7,14 +7,14 @@ field or current distribution.
 
 ## Choosing an inverse method
 
-The package currently provides three physically distinct models:
+The package currently provides four inverse reconstruction interfaces:
 
 | Method | Required measurements | Physical assumption | Guide and example |
 |:--|:--|:--|:--|
 | [`reconstruct_axisymmetric_field`](@ref) | Spatial probes at `(R, Z)` with cylindrical `(B_R, B_phi, B_Z)` components | Azimuthal symmetry about the z axis; pressure balance is not enforced | [Axisymmetric guide](@ref inverse_axisymmetric), [FLARE](@ref flare_example) |
 | [`reconstruct_field_3d`](@ref) | Cartesian vector and/or directional field probes | No spatial symmetry; a divergence-free representation, not pressure balance | [3D guide](@ref inverse_3d), [tilted coil](@ref reconstruction3d_example) |
 | [`reconstruct_grad_shafranov`](@ref) | Magnetic-field and isotropic thermal-pressure time series, supplied invariant axis and crossing velocity | Planar translational invariance and magnetohydrostatic balance | [Spacecraft GSR guide](@ref inverse_gsr), [mock crossing](@ref grad_shafranov_example) |
-| [`ODILSolver`](@ref) / [`ODILProblem`](@ref) | Modular observation sets (`FieldObservations`, `DirectionalObservations`, `FluxObservations`, `PressureObservations`, `CurrentObservations`) | Extensible state + optional PDE (`physics = nothing` for kinematic `∇·B = 0` fits): 2D [`FluxGrid2D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`GradShafranovModel`](@ref), or [`CustomPDEModel`](@ref); 3D [`ScalarPotentialGrid3D`](@ref) with [`VacuumModel`](@ref) or [`CustomPDEModel`](@ref); 3D [`VectorPotentialGrid3D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`ForceFreeModel`](@ref), or [`CustomPDEModel`](@ref). Load `ForwardDiff` for [`CustomPDEModel`](@ref) and pass `store_covariance = true` for [`field_covariance`](@ref) | [API Reference](@ref) |
+| [`ODILSolver`](@ref) / [`ODILProblem`](@ref) | Modular observation sets (`FieldObservations`, `DirectionalObservations`, `FluxObservations`, `PressureObservations`, `CurrentObservations`) | Extensible state + optional PDE (`physics = nothing` for kinematic `∇·B = 0` fits): 2D [`FluxGrid2D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`GradShafranovModel`](@ref), or [`CustomPDEModel`](@ref); 3D [`ScalarPotentialGrid3D`](@ref) with [`VacuumModel`](@ref) or [`CustomPDEModel`](@ref); 3D [`VectorPotentialGrid3D`](@ref) with `nothing`, [`VacuumModel`](@ref), [`ForceFreeModel`](@ref), or [`CustomPDEModel`](@ref). Load `ForwardDiff` for [`CustomPDEModel`](@ref) and pass `store_covariance = true` for [`field_covariance`](@ref) | [ODIL guide](@ref inverse_odil), [ODIL demo](@ref odil_example) |
 
 An axisymmetric fit is not a cheaper general 3D model: applying it to a tilted
 coil or non-axisymmetric boundary discards real structure. Spacecraft GSR is
@@ -45,7 +45,7 @@ the entire boundary. Neither infers a wall condition from the reconstruction box
    supported; default unit weights are not measurement-noise estimates.
 3. **State constraints and priors.** Distinguish measured boundary/current data
    from assumed constraints, known backgrounds, and regularization.
-4. **Fit and evaluate.** All three methods return callable fields evaluated at
+4. **Fit and evaluate.** All four methods return callable fields evaluated at
    Cartesian positions in metres, returning Cartesian magnetic components in tesla.
    All support [`current_density`](@ref); additional quantities are method-specific.
 5. **Validate independently.** Check held-out data, physical residuals, and
@@ -59,7 +59,7 @@ the entire boundary. Neither infers a wall condition from the reconstruction box
 - Compare with held-out probes and boundary locations that were not used to fit.
 - Repeat fits with plausible priors and numerical resolutions. For GSR, also vary
   continuation width, spatial degree, and step size.
-- Inspect available diagnostics and warnings. All three reconstruction types expose
+- Inspect available diagnostics and warnings. All four reconstruction types expose
   `field.diagnostics`; training residuals are not by themselves calibrated posterior
   uncertainty estimates, though [`reconstruct_axisymmetric_field`](@ref), [`reconstruct_field_3d`](@ref), and
   [`ODILSolver`](@ref) support `store_covariance = true` with
