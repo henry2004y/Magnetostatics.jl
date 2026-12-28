@@ -1,0 +1,1 @@
+const a="/Magnetostatics.jl/previews/PR106/assets/flare.amkbqDfN.wasm";export{a as default};
