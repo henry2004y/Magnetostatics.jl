@@ -90,9 +90,10 @@ for warm-start and gauge fixing.
   covariance factor for [`field_covariance`](@ref).
 
 When calibrated `uncertainties` are supplied, observation residuals are weighted
-by ``1 / \sigma_i``. Because `pde_weight` scales PDE residuals relative to the
-whitened observations, tighten or increase `pde_weight` when working with very
-small measurement noise (e.g., ``\sigma_B / B_0 \ll 10^{-2}``).
+by ``1 / \sigma_i``. PDE weights also include ``B_0 / \sigma_{B,\mathrm{ref}}``,
+where ``\sigma_{B,\mathrm{ref}}`` is the median magnetic uncertainty. Uniformly
+reducing magnetic uncertainties therefore does not by itself weaken the PDE
+constraints relative to magnetic observations or require increasing `pde_weight`.
 
 ## [Custom PDEs with ForwardDiff](@id odil_custom_pde)
 
