@@ -40,7 +40,7 @@ const SPEC = DemoSpec(
         ),
         PresetSpec(
             "onesided", "One-Sided Array",
-            ["n_probes" => 10.0, "x_min_p" => 0.10, "log_reg" => -4.0, "show_truth" => 1.0],
+            ["n_probes" => 10.0, "x_min_p" => 0.1, "log_reg" => -4.0, "show_truth" => 1.0],
         ),
     ],
 )
@@ -219,7 +219,7 @@ end
 
 function verify_native()
     rec_full, _, _ = _fit_recon(12, -0.85, -4.0)
-    rec_one, _, _ = _fit_recon(10, 0.10, -4.0)
+    rec_one, _, _ = _fit_recon(10, 0.1, -4.0)
     p_hidden = SA[-0.75, 0.0, 0.0]
     err_full = norm(rec_full(p_hidden) - _truth_field(p_hidden))
     err_one = norm(rec_one(p_hidden) - _truth_field(p_hidden))

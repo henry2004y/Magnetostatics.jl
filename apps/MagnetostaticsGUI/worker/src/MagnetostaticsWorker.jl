@@ -474,8 +474,10 @@ function _solve_fft!(b::Strata.ShmBridge, st::WorkerEngineState)::String
     rms_e = sqrt(sum_e2 / (WORKER_TEX_W * WORKER_TEX_H))
     cx = collect(range(-1.0, 1.0; length = WORKER_SERIES_LEN))
     cy1 = [_interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx]
-    cy2 = [abs(x) > 0.35 ? norm(ref(SA[x, 0.0, 0.0])) :
-        _interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx]
+    cy2 = [
+        abs(x) > 0.35 ? norm(ref(SA[x, 0.0, 0.0])) :
+            _interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx
+    ]
     dt_ms = (time_ns() - t0) * 1.0e-6
     _write_result!(
         b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, 0.0, rms_e, n^3,
@@ -519,8 +521,10 @@ function _solve_poisson!(b::Strata.ShmBridge, st::WorkerEngineState)::String
     rms_e = sqrt(sum_e2 / (WORKER_TEX_W * WORKER_TEX_H))
     cx = collect(range(-0.9, 0.9; length = WORKER_SERIES_LEN))
     cy1 = [_interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx]
-    cy2 = [abs(x) > 0.35 ? norm(ref(SA[x, 0.0, 0.0])) :
-        _interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx]
+    cy2 = [
+        abs(x) > 0.35 ? norm(ref(SA[x, 0.0, 0.0])) :
+            _interp_3d_y0(B, xs, ys, zs, x, 0.0) for x in cx
+    ]
     dt_ms = (time_ns() - t0) * 1.0e-6
     _write_result!(
         b, st, gr, ge, gs, cx, cy1, cy2, dt_ms, rms_e, max_e, 0.0, rms_e, n^3,
@@ -567,9 +571,11 @@ function _solve_conducting_sphere!(b::Strata.ShmBridge, st::WorkerEngineState)::
     rms_e = n_int > 0 ? sqrt(sum_e2 / n_int) : 0.0
     max_ind = maximum(ge)
     cx = collect(range(-1.8, 1.8; length = WORKER_SERIES_LEN))
-    cy1 = [hypot(x, 1.05) < sph_r * 0.9 ? 0.0 :
-        norm(solve(bs, loop, SA[x, 0.0, 1.05]) + solve(bs, kmesh, SA[x, 0.0, 1.05]))
-        for x in cx]
+    cy1 = [
+        hypot(x, 1.05) < sph_r * 0.9 ? 0.0 :
+            norm(solve(bs, loop, SA[x, 0.0, 1.05]) + solve(bs, kmesh, SA[x, 0.0, 1.05]))
+            for x in cx
+    ]
     cy2 = [norm(solve(bs, loop, SA[x, 0.0, 1.05])) for x in cx]
     dt_ms = (time_ns() - t0) * 1.0e-6
     npatches = nth * nph

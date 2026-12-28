@@ -154,7 +154,7 @@ function verify_native()
     for eps_val in (0.0, 0.3)
         dpsi = -(
             _sheet_psi(0.0, z0 + dz, 0.8, eps_val, 0.45) -
-            _sheet_psi(0.0, z0 - dz, 0.8, eps_val, 0.45)
+                _sheet_psi(0.0, z0 - dz, 0.8, eps_val, 0.45)
         ) / (2.0 * dz)
         @assert isapprox(dpsi, _sheet_bx_jy(z0, 0.8, eps_val, 0.45)[1]; atol = 1.0e-7)
     end

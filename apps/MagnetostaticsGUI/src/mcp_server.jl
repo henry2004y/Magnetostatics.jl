@@ -272,8 +272,8 @@ function _handle_mcp_jsonrpc!(
         catch err
             detail = @_caught_error_msg(err)
             return 200, _jsonrpc_err(
-                id_val, -32603, "Internal error in tool '" * tname * "': " * detail,
-            )
+                    id_val, -32603, "Internal error in tool '" * tname * "': " * detail,
+                )
         end
         res = j_obj("content" => content, "isError" => j_bool(is_err))
         return 200, _jsonrpc_ok(id_val, res)

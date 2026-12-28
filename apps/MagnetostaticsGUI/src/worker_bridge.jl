@@ -343,31 +343,45 @@ function worker_send_solve!(ws::WorkerBridgeState)::Bool
     noise_val = Float64(ws.noise_pct) / 100.0
     view_id = worker_normalize_view(ws.task_id, ws.view_mode)
     ok = true
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_TASK, arg_i64 = Int64(ws.task_id),
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_REG, arg_f64 = reg_val,
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_GRID_N, arg_i64 = Int64(ws.grid_n),
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_NOISE, arg_f64 = noise_val,
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM;
-        param_id = WPARAM_LENGTH_SCALE,
-        arg_f64 = Float64(ws.length_scale),
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM;
-        param_id = WPARAM_VIEW_MODE,
-        arg_i64 = Int64(view_id),
-    ))
-    ok &= Strata.shm_send_cmd!(b, Strata.ShmCommand(
-        Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
-    ))
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_TASK, arg_i64 = Int64(ws.task_id),
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_REG, arg_f64 = reg_val,
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_GRID_N, arg_i64 = Int64(ws.grid_n),
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_NOISE, arg_f64 = noise_val,
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_LENGTH_SCALE,
+            arg_f64 = Float64(ws.length_scale),
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM;
+            param_id = WPARAM_VIEW_MODE,
+            arg_i64 = Int64(view_id),
+        )
+    )
+    ok &= Strata.shm_send_cmd!(
+        b, Strata.ShmCommand(
+            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+        )
+    )
     if ok
         ws.in_error = false
         ws.status_str = "Solving " * worker_task_name(ws.task_id) * "..."

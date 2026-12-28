@@ -180,8 +180,10 @@ function _interpret_testparticle_response(
     if status == 200
         ok_p, _, rval = json_parse(resp)
         rpc_err = !ok_p || rval.kind != J_OBJ || j_has(rval, "error") ||
-            (j_has(rval, "result") &&
-            j_bool_field(j_get(rval, "result"), "isError", false))
+            (
+            j_has(rval, "result") &&
+                j_bool_field(j_get(rval, "result"), "isError", false)
+        )
         if !rpc_err
             msg = "Sent " * out_path * " to live TestParticleGUI (port " *
                 string(port) * ")"
@@ -497,7 +499,7 @@ function _parse_point_arr(v::JsonVal)::Tuple{Bool, Vec3}
     (v.kind == J_ARR && length(v.arr) >= 3) || return false, Vec3(0.0, 0.0, 0.0)
     vals = Float64[
         v.arr[k].kind == J_NUM ? Float64(v.arr[k].is_int ? v.arr[k].i : v.arr[k].n) : NaN
-        for k in 1:3
+            for k in 1:3
     ]
     all(isfinite, vals) || return false, Vec3(0.0, 0.0, 0.0)
     return true, Vec3(vals[1], vals[2], vals[3])
@@ -616,12 +618,14 @@ function dispatch_agent_tool!(
         for p in pts
             b = eval_b(app.scene, p)
             psi = eval_psi(app.scene, p.x, p.y, p.z)
-            push!(out, j_obj(
-                "point" => j_arr(JsonVal[j_num(p.x), j_num(p.y), j_num(p.z)]),
-                "B_T" => j_arr(JsonVal[j_num(b.x), j_num(b.y), j_num(b.z)]),
-                "Bmag_T" => j_num(vnorm(b)),
-                "psi" => j_num(psi),
-            ))
+            push!(
+                out, j_obj(
+                    "point" => j_arr(JsonVal[j_num(p.x), j_num(p.y), j_num(p.z)]),
+                    "B_T" => j_arr(JsonVal[j_num(b.x), j_num(b.y), j_num(b.z)]),
+                    "Bmag_T" => j_num(vnorm(b)),
+                    "psi" => j_num(psi),
+                )
+            )
         end
         return _tool_json_result(j_obj("samples" => j_arr(out)))
     elseif name == "analyze_topology"
@@ -629,18 +633,20 @@ function dispatch_agent_tool!(
         compute_cut_and_metrics!(app.cut, app.metrics, app.scene)
         _refresh_null_summary!(app)
         _refresh_plot!(app)
-        return _tool_json_result(j_obj(
-            "metrics" => j_obj(
-                "b_center_t" => j_num(app.metrics.b_center_t),
-                "b_min_t" => j_num(app.metrics.b_min_t),
-                "b_max_t" => j_num(app.metrics.b_max_t),
-                "mirror_ratio" => j_num(app.metrics.mirror_ratio),
-                "loss_cone_deg" => j_num(app.metrics.loss_cone_deg),
-                "uniformity_pct" => j_num(app.metrics.uniformity_pct),
-            ),
-            "nulls" => j_arr(JsonVal[_null_to_json(np) for np in app.nulls]),
-            "null_summary" => j_str(app.null_summary_str),
-        ))
+        return _tool_json_result(
+            j_obj(
+                "metrics" => j_obj(
+                    "b_center_t" => j_num(app.metrics.b_center_t),
+                    "b_min_t" => j_num(app.metrics.b_min_t),
+                    "b_max_t" => j_num(app.metrics.b_max_t),
+                    "mirror_ratio" => j_num(app.metrics.mirror_ratio),
+                    "loss_cone_deg" => j_num(app.metrics.loss_cone_deg),
+                    "uniformity_pct" => j_num(app.metrics.uniformity_pct),
+                ),
+                "nulls" => j_arr(JsonVal[_null_to_json(np) for np in app.nulls]),
+                "null_summary" => j_str(app.null_summary_str),
+            )
+        )
     elseif name == "run_reconstruction"
         ws = app.worker
         if !ws.connected
@@ -665,23 +671,37 @@ function dispatch_agent_tool!(
         j_has(args, "grid_n") &&
             (ws.grid_n = Int32(clamp(j_i64_field(args, "grid_n", Int64(ws.grid_n)), 6, 24)))
         j_has(args, "reg_log10") &&
-            (ws.reg_log10 = Float32(clamp(
-                j_f64_field(args, "reg_log10", Float64(ws.reg_log10)), -10.0, -1.0,
-            )))
+            (
+            ws.reg_log10 = Float32(
+                clamp(
+                    j_f64_field(args, "reg_log10", Float64(ws.reg_log10)), -10.0, -1.0,
+                )
+            )
+        )
         j_has(args, "noise_pct") &&
-            (ws.noise_pct = Float32(clamp(
-                j_f64_field(args, "noise_pct", Float64(ws.noise_pct)), 0.0, 10.0,
-            )))
+            (
+            ws.noise_pct = Float32(
+                clamp(
+                    j_f64_field(args, "noise_pct", Float64(ws.noise_pct)), 0.0, 10.0,
+                )
+            )
+        )
         j_has(args, "length_scale") &&
-            (ws.length_scale = Float32(clamp(
-                j_f64_field(args, "length_scale", Float64(ws.length_scale)), 0.2, 2.0,
-            )))
+            (
+            ws.length_scale = Float32(
+                clamp(
+                    j_f64_field(args, "length_scale", Float64(ws.length_scale)), 0.2, 2.0,
+                )
+            )
+        )
         ok = worker_send_solve!(ws)
-        return _tool_json_result(j_obj(
-            "queued" => j_bool(ok),
-            "task" => j_str(worker_task_name(ws.task_id)),
-            "status" => j_str(ws.status_str),
-        ); is_error = !ok)
+        return _tool_json_result(
+            j_obj(
+                "queued" => j_bool(ok),
+                "task" => j_str(worker_task_name(ws.task_id)),
+                "status" => j_str(ws.status_str),
+            ); is_error = !ok
+        )
     elseif name == "set_view"
         _push_agent_snapshot!(app, "set_view")
         if j_has(args, "slice_plane")
@@ -693,13 +713,21 @@ function dispatch_agent_tool!(
             qt > Int32(0) && (app.slice_qty = qt)
         end
         j_has(args, "slice_frac") &&
-            (app.slice_frac = Float32(clamp(
-                j_f64_field(args, "slice_frac", Float64(app.slice_frac)), 0.0, 1.0,
-            )))
+            (
+            app.slice_frac = Float32(
+                clamp(
+                    j_f64_field(args, "slice_frac", Float64(app.slice_frac)), 0.0, 1.0,
+                )
+            )
+        )
         j_has(args, "n_seeds") &&
-            (app.n_seeds = Int32(clamp(
-                j_i64_field(args, "n_seeds", Int64(app.n_seeds)), 2, 16,
-            )))
+            (
+            app.n_seeds = Int32(
+                clamp(
+                    j_i64_field(args, "n_seeds", Int64(app.n_seeds)), 2, 16,
+                )
+            )
+        )
         j_has(args, "show_slice") &&
             (app.show_slice = j_bool_field(args, "show_slice", app.show_slice))
         j_has(args, "show_metrics") &&
@@ -709,10 +737,14 @@ function dispatch_agent_tool!(
         j_has(args, "show_roi") &&
             (app.show_roi = j_bool_field(args, "show_roi", app.show_roi))
         j_has(args, "sidebar_tab") &&
-            (app.sidebar_tab = Int32(clamp(
-                j_i64_field(args, "sidebar_tab", Int64(app.sidebar_tab)),
-                1, length(SIDEBAR_TABS),
-            )))
+            (
+            app.sidebar_tab = Int32(
+                clamp(
+                    j_i64_field(args, "sidebar_tab", Int64(app.sidebar_tab)),
+                    1, length(SIDEBAR_TABS),
+                )
+            )
+        )
         if j_has(args, "theme")
             th = _match_choice(j_get(args, "theme"), THEME_PRESET_NAMES)
             th > Int32(0) && (app.theme_preset = th)

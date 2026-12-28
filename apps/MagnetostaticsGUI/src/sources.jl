@@ -119,7 +119,7 @@ function default_source(kind::Int32; label::String = "")::SourceSpec
         # p1=R_ef, p2=z_ef, p3=I_ef, p4=I_p
         return SourceSpec(
             SRC_FLARE, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
-            0.75, 0.40, 45.0e3, 1.30, 0.70, 12.0e3, 15.0e3,
+            0.75, 0.4, 45.0e3, 1.3, 0.7, 12.0e3, 15.0e3,
         )
     end
 end
@@ -176,8 +176,10 @@ function set_custom_expr!(scene::TopologyScene, code::String)::Bool
 end
 
 function add_source!(scene::TopologyScene, kind::Int32)::Int32
-    s = default_source(kind; label = SOURCE_KIND_NAMES[Int(kind)] * " " *
-        string(length(scene.sources) + 1))
+    s = default_source(
+        kind; label = SOURCE_KIND_NAMES[Int(kind)] * " " *
+            string(length(scene.sources) + 1)
+    )
     push!(scene.sources, s)
     scene.selected_source = Int32(length(scene.sources))
     return scene.selected_source
