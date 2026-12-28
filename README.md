@@ -23,6 +23,9 @@ reconstructing fields from sparse measurements. The package includes:
   with vacuum, external-filament and plasma-current bases for axisymmetric systems.
 - **Spacecraft Grad-Shafranov reconstruction** — planar magnetohydrostatic
   reconstruction from a magnetic/pressure time series in a supplied crossing frame.
+- **ODIL inverse solver** — modular 2D/3D PDE-constrained reconstruction (`VacuumModel`,
+  `GradShafranovModel`, `ForceFreeModel`, `CustomPDEModel` via `ForwardDiff`, or kinematic
+  `physics = nothing`) with Laplace covariance propagation.
 - **Magnetosphere models** — planetary dipoles, magnetopause shielding, magnetotail, and interplanetary magnetic field (IMF) components.
 - **Tokamaks** — analytical magnetic field models for toroidal/poloidal coils, central solenoids, and q-profile based configurations.
 - **Analytical fields** — closed-form models for Harris current sheets (asymmetric, force-free), magnetic dipoles, mirrors, pinches, and circular current loops.

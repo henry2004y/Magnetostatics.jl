@@ -135,6 +135,9 @@ reconstruct_grad_shafranov
 
 ### Optimizing a Discrete Loss (ODIL)
 
+See the [ODIL method guide](@ref inverse_odil) and [ODIL worked demo](@ref odil_example)
+for problem construction, physics models, custom PDEs, and Laplace uncertainty.
+
 ```@docs
 AbstractODILState
 AbstractPhysicsModel
