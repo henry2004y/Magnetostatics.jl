@@ -238,7 +238,11 @@ const MS = Magnetostatics
         # 3D VectorPotentialGrid3D with DirectionalObservations, CurrentObservations,
         # 2-level prolongation, initial_state array, and A-dependent residual.
         st_vp = VectorPotentialGrid3D(dom; grid_size = (6, 6, 6))
-        d_vp = DirectionalObservations([0.0 0.0 0.0], [0.0 0.0 1.0], [0.1])
+        d_vp = DirectionalObservations(
+            [0.0 0.0 0.0; 0.1 0.0 0.0],
+            [0.0 0.0 1.0; 1.0 / sqrt(2.0) 1.0 / sqrt(2.0) 0.0],
+            [0.1, 0.0],
+        )
         j_vp = CurrentObservations([0.0 0.0 0.0], [0.0 0.0 0.0])
         f_vp = FieldObservations([0.2 0.0 0.0; -0.2 0.0 0.0], [0.0 0.0 0.1; 0.0 0.0 0.1])
         fit_vp = solve(
@@ -253,6 +257,122 @@ const MS = Magnetostatics
         @test fit_vp.diagnostics.physics === :custom
         @test fit_vp.diagnostics.directional_rms !== nothing
         @test fit_vp.diagnostics.current_rms !== nothing
+    end
+
+    @testset "Shift-sensitive pins and initialized probing" begin
+        # Constant A-dependent residual with zero obs and zero initial state must not be
+        # biased by a center pin.
+        dom = (-0.5, 0.5, -0.5, 0.5, -0.5, 0.5)
+        st_vp = VectorPotentialGrid3D(dom; grid_size = (5, 5, 5))
+        obs_zero = FieldObservations([0.0 0.0 0.0], [0.0 0.0 0.0])
+        fit_a = solve(
+            ODILSolver(; levels = 1, pde_weight = 10.0, maxiters = 20),
+            ODILProblem(st_vp, CustomPDEModel(s -> s.A - SA[1.0, 0.0, 0.0]), obs_zero),
+        )
+        @test isapprox(vector_potential(fit_a, SA[0.0, 0.0, 0.0]), SA[1.0, 0.0, 0.0]; atol = 1.0e-6)
+
+        # Partial shift invariance: only A[1] is constrained by the PDE.
+        fit_a1 = solve(
+            ODILSolver(; levels = 1, pde_weight = 10.0, maxiters = 20),
+            ODILProblem(st_vp, CustomPDEModel(s -> s.A[1] - 1.0), obs_zero),
+        )
+        @test isapprox(vector_potential(fit_a1, SA[0.0, 0.0, 0.0])[1], 1.0; atol = 1.0e-6)
+
+        # Domain-restricted residuals valid on the initialized state must not throw during probing.
+        st2 = FluxGrid2D((-1.0, 1.0, -1.0, 1.0); grid_size = (7, 7), geometry = :planar)
+        obs2 = FieldObservations([0.0 0.0], [0.0 -1.0 0.0])
+        fit2_dom = solve(
+            ODILSolver(; levels = 1, maxiters = 10),
+            ODILProblem(
+                st2,
+                CustomPDEModel(s -> sqrt(s.dx - 0.5) - sqrt(0.5)),
+                obs2;
+                initial_state = (x, y) -> x,
+            ),
+        )
+        @test isapprox(fit2_dom(SA[0.0, 0.0, 0.0])[2], -1.0; atol = 1.0e-5)
+
+        st_sp = ScalarPotentialGrid3D(dom; grid_size = (5, 5, 5))
+        obs_sp = FieldObservations([0.0 0.0 0.0], [-1.0 0.0 0.0])
+        fit_sp_dom = solve(
+            ODILSolver(; levels = 1, maxiters = 10),
+            ODILProblem(
+                st_sp,
+                CustomPDEModel(s -> sqrt(s.dx - 0.5) - sqrt(0.5)),
+                obs_sp;
+                initial_state = (x, y, z) -> x,
+            ),
+        )
+        @test isapprox(fit_sp_dom(SA[0.0, 0.0, 0.0])[1], -1.0; atol = 1.0e-5)
+
+        obs_vp = FieldObservations([0.0 0.0 0.0], [0.0 0.0 1.0])
+        fit_vp_dom = solve(
+            ODILSolver(; levels = 1, maxiters = 10),
+            ODILProblem(
+                st_vp,
+                CustomPDEModel(s -> sqrt(s.B[3] - 0.5) - sqrt(0.5)),
+                obs_vp;
+                initial_state = (x, y, z) -> SA[0.0, x, 0.0],
+            ),
+        )
+        @test isapprox(fit_vp_dom(SA[0.0, 0.0, 0.0])[3], 1.0; atol = 1.0e-5)
+
+        # NamedTuple offset/scale options, validation errors, and DomainError shift check.
+        fit2_nt = solve(
+            ODILSolver(; levels = 1, maxiters = 10),
+            ODILProblem(
+                st2,
+                CustomPDEModel(s -> sqrt(0.5 - s.psi)),
+                FieldObservations([0.0 0.0], [0.0 0.0 0.0]);
+                initial_state = (; flux = (_, _) -> 0.495, flux_offset = 0.0, flux_scale = 1.0),
+            ),
+        )
+        @test fit2_nt.diagnostics.physics === :custom
+        @test_throws ArgumentError solve(
+            ODILSolver(; levels = 1, maxiters = 2),
+            ODILProblem(
+                st2,
+                CustomPDEModel(s -> s.laplacian),
+                obs2;
+                initial_state = (; flux = zeros(5, 5), flux_offset = NaN),
+            ),
+        )
+        @test_throws ArgumentError solve(
+            ODILSolver(; levels = 1, maxiters = 2),
+            ODILProblem(
+                st2,
+                CustomPDEModel(s -> s.laplacian),
+                obs2;
+                initial_state = (; flux = zeros(5, 5), flux_scale = -1.0),
+            ),
+        )
+        @test_throws ArgumentError solve(
+            ODILSolver(; levels = 1, maxiters = 2),
+            ODILProblem(
+                st_sp,
+                CustomPDEModel(s -> s.laplacian),
+                obs_sp;
+                initial_state = (; potential = zeros(5, 5, 5), potential_offset = NaN),
+            ),
+        )
+        @test_throws ArgumentError solve(
+            ODILSolver(; levels = 1, maxiters = 2),
+            ODILProblem(
+                st_sp,
+                CustomPDEModel(s -> s.laplacian),
+                obs_sp;
+                initial_state = (; potential = zeros(5, 5, 5), potential_scale = 0.0),
+            ),
+        )
+        @test_throws ArgumentError solve(
+            ODILSolver(; levels = 1, maxiters = 2),
+            ODILProblem(
+                st_vp,
+                CustomPDEModel(s -> s.curlB),
+                obs_vp;
+                initial_state = (; scale = -1.0),
+            ),
+        )
     end
 end
 

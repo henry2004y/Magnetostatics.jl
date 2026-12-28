@@ -7,26 +7,54 @@ function _odil_local_val_and_jac!(vals, J_q, J_p, f, q, p)
     )
 end
 
-function _probe_custom_pde(
-        model::CustomPDEModel, q0::SVector{K, T}, make_jet
-    ) where {K, T}
-    jet0 = make_jet(q0)
-    out = model.params === nothing ?
-        model.residual(jet0) : model.residual(jet0, Vector{T}(model.params))
+function _extract_probe_values(out, ::Type{T}) where {T}
     if out isa Real
-        return 1
+        return 1, T[T(out)]
     elseif out isa Tuple || out isa AbstractVector
         n = length(out)
         n >= 1 || throw(ArgumentError("CustomPDEModel residual must be non-empty"))
         all(v -> v isa Real, out) ||
             throw(ArgumentError("CustomPDEModel residual entries must be real numbers"))
-        return n
+        return n, T[T(out[e]) for e in 1:n]
     end
     throw(
         ArgumentError(
             "CustomPDEModel residual must return a real scalar, tuple, or vector"
         )
     )
+end
+
+function _probe_custom_pde(
+        model::CustomPDEModel, q0::SVector{K, T}, make_jet
+    ) where {K, T}
+    jet0 = make_jet(q0)
+    out = model.params === nothing ?
+        model.residual(jet0) : model.residual(jet0, Vector{T}(model.params))
+    return _extract_probe_values(out, T)
+end
+
+function _is_shift_invariant(
+        model::CustomPDEModel,
+        q0::SVector{K, T},
+        dq::SVector{K, T},
+        make_jet,
+        val0::Vector{T},
+    ) where {K, T}
+    out = try
+        jet = make_jet(q0 + dq)
+        model.params === nothing ?
+            model.residual(jet) : model.residual(jet, Vector{T}(model.params))
+    catch err
+        err isa DomainError && return false
+        rethrow()
+    end
+    n_s, val_s = _extract_probe_values(out, T)
+    n_s == length(val0) || return false
+    @inbounds for e in eachindex(val0, val_s)
+        tol = T(1.0e-12) * max(one(T), abs(val0[e]))
+        isapprox(val_s[e], val0[e]; atol = tol, rtol = T(1.0e-12)) || return false
+    end
+    return true
 end
 
 _custom_param_scales(::Nothing, ::Type{T}) where {T} = T[]
@@ -235,26 +263,39 @@ function _odil_prepare(
     p_scales = _custom_param_scales(
         model.params === nothing ? nothing : Vector{T}(model.params), T
     )
-    q0 = SVector{5, T}(zeros(T, 5))
-    x_mid, y_mid = xs_0[ic0], ys_0[jc0]
-    n_eq = _probe_custom_pde(
-        model,
-        q0,
-        q -> _flux2d_jet(q, psi_offset, psi_scale, one(T), one(T), one(T), one(T), x_mid, y_mid, geom),
-    )
-
     n_psi = n1_0 * n2_0
     n_f = toroidal_mode === :grid ? n_psi : 0
     n_p = length(p_scales)
     z0 = zeros(T, n_psi + n_f + n_p)
     z0[1:n_psi] .= vec((psi_init .- psi_offset) ./ psi_scale)
+    inv_hx = inv(step(xs_0))
+    inv_hy = inv(step(ys_0))
+    inv_2hx = T(0.5) * inv_hx
+    inv_2hy = T(0.5) * inv_hy
+    inv_hx2 = inv_hx^2
+    inv_hy2 = inv_hy^2
+    q0 = SVector{5, T}(
+        z0[_odil_grid_idx(ic0, jc0, n1_0)],
+        z0[_odil_grid_idx(ic0 - 1, jc0, n1_0)],
+        z0[_odil_grid_idx(ic0 + 1, jc0, n1_0)],
+        z0[_odil_grid_idx(ic0, jc0 - 1, n1_0)],
+        z0[_odil_grid_idx(ic0, jc0 + 1, n1_0)],
+    )
+    x_mid, y_mid = xs_0[ic0], ys_0[jc0]
+    make_jet = q -> _flux2d_jet(
+        q, psi_offset, psi_scale, inv_2hx, inv_2hy, inv_hx2, inv_hy2, x_mid, y_mid, geom
+    )
+    n_eq, val0 = _probe_custom_pde(model, q0, make_jet)
+    pin_psi = _is_shift_invariant(
+        model, q0, SVector{5, T}(fill(T(1.0e-2), 5)), make_jet, val0
+    )
     if n_p > 0
         offset_p = n_psi + n_f
         @inbounds for k in 1:n_p
             z0[offset_p + k] = T(model.params[k]) / p_scales[k]
         end
     end
-    meta = (; data, n_eq, p_scales)
+    meta = (; data, n_eq, p_scales, pin_psi)
     return scales, z0, meta
 end
 
@@ -437,7 +478,7 @@ function _odil_build_level_ctx(
             I, J, V, rhs, row, xs, ys, offset_f, w_smooth, one(T), L_char^2
         )
     end
-    if isempty(psi_inv_sig)
+    if isempty(psi_inv_sig) && meta.pin_psi
         w_gauge = T(1.0e-6) * scales.scale_ratio * sqrt(n_obs_f)
         row += 1
         push!(I, row)
@@ -801,28 +842,44 @@ function _odil_prepare(
     p_scales = _custom_param_scales(
         model.params === nothing ? nothing : Vector{T}(model.params), T
     )
-    q0 = SVector{7, T}(zeros(T, 7))
-    x0, y0, z_mid = xs[ic], ys[jc], zs[kc]
-    n_eq = _probe_custom_pde(
-        model,
-        q0,
-        q -> _scalar3d_jet(
-            q, phi_offset, phi_scale,
-            one(T), one(T), one(T), one(T), one(T), one(T),
-            x0, y0, z_mid,
-        ),
-    )
-
     n_nodes = n1 * n2 * n3
     n_p = length(p_scales)
     z0 = zeros(T, n_nodes + n_p)
     z0[1:n_nodes] .= vec((phi_init .- phi_offset) ./ phi_scale)
+    inv_hx = inv(step(xs))
+    inv_hy = inv(step(ys))
+    inv_hz = inv(step(zs))
+    inv_2hx = T(0.5) * inv_hx
+    inv_2hy = T(0.5) * inv_hy
+    inv_2hz = T(0.5) * inv_hz
+    inv_hx2 = inv_hx^2
+    inv_hy2 = inv_hy^2
+    inv_hz2 = inv_hz^2
+    q0 = SVector{7, T}(
+        z0[_odil_grid_idx_3d(ic, jc, kc, n1, n2)],
+        z0[_odil_grid_idx_3d(ic - 1, jc, kc, n1, n2)],
+        z0[_odil_grid_idx_3d(ic + 1, jc, kc, n1, n2)],
+        z0[_odil_grid_idx_3d(ic, jc - 1, kc, n1, n2)],
+        z0[_odil_grid_idx_3d(ic, jc + 1, kc, n1, n2)],
+        z0[_odil_grid_idx_3d(ic, jc, kc - 1, n1, n2)],
+        z0[_odil_grid_idx_3d(ic, jc, kc + 1, n1, n2)],
+    )
+    x0, y0, z_mid = xs[ic], ys[jc], zs[kc]
+    make_jet = q -> _scalar3d_jet(
+        q, phi_offset, phi_scale,
+        inv_2hx, inv_2hy, inv_2hz, inv_hx2, inv_hy2, inv_hz2,
+        x0, y0, z_mid,
+    )
+    n_eq, val0 = _probe_custom_pde(model, q0, make_jet)
+    pin_phi = _is_shift_invariant(
+        model, q0, SVector{7, T}(fill(T(1.0e-2), 7)), make_jet, val0
+    )
     if n_p > 0
         @inbounds for k in 1:n_p
             z0[n_nodes + k] = T(model.params[k]) / p_scales[k]
         end
     end
-    meta = (; data, n_eq, p_scales)
+    meta = (; data, n_eq, p_scales, pin_phi)
     return scales, z0, meta
 end
 
@@ -916,11 +973,13 @@ function _odil_build_level_ctx(
     row = _append_smoothness_3d!(
         I, J, V, rhs, row, xs, ys, zs, 0, w_smooth * phi_norm, L_char
     )
-    row += 1
-    push!(I, row)
-    push!(J, _odil_grid_idx_3d(cld(n1, 2), cld(n2, 2), cld(n3, 2), n1, n2))
-    push!(V, w_gauge)
-    push!(rhs, w_gauge * scales.gauge_val)
+    if meta.pin_phi
+        row += 1
+        push!(I, row)
+        push!(J, _odil_grid_idx_3d(cld(n1, 2), cld(n2, 2), cld(n3, 2), n1, n2))
+        push!(V, w_gauge)
+        push!(rhs, w_gauge * scales.gauge_val)
+    end
 
     A_lin = sparse(I, J, V, row, n_unknowns)
     static_rows = row
@@ -1277,9 +1336,49 @@ function _odil_prepare(
         model.params === nothing ? nothing : Vector{T}(model.params), T
     )
     inv_mu0 = inv(T(μ₀))
-    q0 = SVector{9, T}(zeros(T, 9))
+    B_fac = A_scale / B0
+    C_fac = L0 * B_fac
+    B_op, C_op = _build_interior_curl_and_curlcurl(xs, ys, zs, B_fac, C_fac)
+    A_int_op = _build_interior_A_op(n1, n2, n3, T)
+    a_phys = A_scale .* (A_int_op * z_A0)
+    b_phys = B0 .* (B_op * z_A0)
+    c_phys = (B0 / L0) .* (C_op * z_A0)
+    m_mid = ((kc - 2) * (n2 - 2) + (jc - 2)) * (n1 - 2) + (ic - 1)
+    b0 = 3 * (m_mid - 1)
+    q0 = SVector{9, T}(
+        a_phys[b0 + 1], a_phys[b0 + 2], a_phys[b0 + 3],
+        b_phys[b0 + 1], b_phys[b0 + 2], b_phys[b0 + 3],
+        c_phys[b0 + 1], c_phys[b0 + 2], c_phys[b0 + 3],
+    )
     x0, y0, z_mid = xs[ic], ys[jc], zs[kc]
-    n_eq = _probe_custom_pde(model, q0, q -> _vector3d_jet(q, x0, y0, z_mid, inv_mu0))
+    make_jet = q -> _vector3d_jet(q, x0, y0, z_mid, inv_mu0)
+    n_eq, val0 = _probe_custom_pde(model, q0, make_jet)
+    dq_A = T(1.0e-2) * max(A_scale, one(T))
+    pin_mask = ntuple(3) do c
+        dq = SVector{9, T}(ntuple(i -> i == c ? dq_A : zero(T), 9))
+        _is_shift_invariant(model, q0, dq, make_jet, val0)
+    end
+    if init_sc === nothing && !all(pin_mask) && B0 <= T(1.0e-12)
+        new_A_scale = max(A_scale, norm(val0), T(model.scale))
+        if new_A_scale > A_scale
+            old_B0 = B0
+            z_A0 .*= A_scale / new_A_scale
+            A_scale = new_A_scale
+            B0 = max(B0, new_A_scale / L0)
+            ref_sigma_B = old_B0 / scale_ratio
+            if all(isnothing, data.f_unc_list) && all(isnothing, data.d_unc_list)
+                f_unc = fill(B0, size(f_unc))
+                d_unc = fill(B0, size(d_unc))
+                scale_ratio = one(T)
+            else
+                scale_ratio = B0 / ref_sigma_B
+            end
+            gauge_val = (z_A0[cidx], z_A0[n_nodes + cidx], z_A0[2 * n_nodes + cidx])
+            scales = _VectorPot3DScales{T}(
+                L0, B0, A_scale, scale_ratio, gauge_val, f_unc, d_unc, j_unc
+            )
+        end
+    end
 
     n_p = length(p_scales)
     z0 = zeros(T, n_A + n_p)
@@ -1289,7 +1388,7 @@ function _odil_prepare(
             z0[n_A + k] = T(model.params[k]) / p_scales[k]
         end
     end
-    meta = (; data, n_eq, p_scales)
+    meta = (; data, n_eq, p_scales, pin_mask)
     return scales, z0, meta
 end
 
@@ -1440,6 +1539,7 @@ function _odil_build_level_ctx(
     end
     cidx = _odil_grid_idx_3d(cld(n1, 2), cld(n2, 2), cld(n3, 2), n1, n2)
     for c in 1:3
+        meta.pin_mask[c] || continue
         row += 1
         push!(I, row); push!(J, (c - 1) * n_nodes + cidx); push!(V, w_pin)
         push!(rhs, w_pin * scales.gauge_val[c])
