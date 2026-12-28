@@ -49,6 +49,35 @@ end
             imf_field = UniformField(SA[0.0, 0.0, -5.0e-9]),
             has_shock = true
         )
+        bs_par = ParaboloidBowShock(; standoff = 13.0, curvature = 24.0, thickness = 0.5)
+        fs_par = ForeshockField(;
+            bow_shock = bs_par, imf = SA[4.0, -4.0, 0.0],
+            v_sw = SA[-0.06, 0.0, 0.0], wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        fs_steep = ForeshockField(;
+            bow_shock = bs_par, imf = SA[4.0, -4.0, 0.0],
+            v_sw = SA[-0.06, 0.0, 0.0], wavelength = 2.0, relative_amplitude = 0.5,
+            steepening = 0.3,
+        )
+        fs_hyp_pos = ForeshockField(;
+            bow_shock = HyperboloidBowShock(;
+                standoff = 13.0, flaring = 0.04, hyperboloid = 3.0, thickness = 0.5
+            ),
+            imf = SA[4.0, -4.0, 0.0], v_sw = SA[-0.01, 0.0, 0.0],
+            beam_speed_ratio = Inf, wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        fs_hyp_neg = ForeshockField(;
+            bow_shock = HyperboloidBowShock(;
+                standoff = 13.0, flaring = 2.0, hyperboloid = 3.0, thickness = 0.5
+            ),
+            imf = SA[4.0, -6.0, 0.0], v_sw = SA[-0.01, 0.0, 0.0],
+            beam_speed_ratio = Inf, wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        kf_ms = KobelFluckigerMagnetosheath(SA[2.0, 3.0, -5.0], 10.0, 14.0)
+        gm_fd = GlobalMagnetosphere(
+            Dipole(SA[0.0, 0.0, -3.1e4]); pdyn = 2.0, imf = SA[4.0, -4.0, -2.0],
+            v_sw = 400.0,
+        )
         tok_prof = TokamakProfile(nr -> nr^2 + 2 * nr + 0.5, 0.5, 1.0, 1.0)
         sol_thin = Solenoid(0.5, 1.2, 500.0)
         sol_thick = Solenoid(0.5, 1.0, 400.0; thickness = 0.2)
@@ -105,6 +134,13 @@ end
             (TokamakCoils(0.5, 1.0, 1.0e3, 500.0), r_gen, false, false, false),
             (tok_prof, r_tok, false, false, true),
             (mag, r_mag, true, false, true),
+            (fs_par, SA[15.0, -5.0, 0.3], true, false, true),
+            (fs_steep, SA[15.0, -5.0, 0.3], true, false, true),
+            (fs_hyp_pos, SA[16.0, -4.0, 0.2], true, false, true),
+            (fs_hyp_neg, SA[16.0, -6.0, 0.2], true, false, true),
+            (kf_ms, SA[12.0, 3.0, -2.0], true, false, true),
+            (kf_ms, SA[5.0, 0.0, 0.0], true, false, true),
+            (gm_fd, SA[15.0, -5.0, 0.3], true, false, true),
         ]
 
         for (field, pt, has_vp, check_j, div_free) in fields
@@ -148,6 +184,8 @@ end
             g = ForwardDiff.gradient(r -> poloidal_flux(f_flux, r), pt)
             @test all(isfinite, g)
         end
+
+        @test all(isfinite, ForwardDiff.derivative(t -> fs_par(SA[15.0, -5.0, 0.3], t), 1.0))
     end
 end
 

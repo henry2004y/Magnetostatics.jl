@@ -68,6 +68,10 @@ export HarrisSheet, AsymmetricHarrisSheet, ForceFreeHarrisSheet, BifurcatedHarri
 export OpenBoundary, PeriodicBoundary, ConductingWall, ConductingSphere, PrescribedBoundary
 # Specialized models and configurations
 export AnalyticalMagnetosphere, draped_imf_field,
+    AbstractBowShock, ParaboloidBowShock, HyperboloidBowShock, bow_shock,
+    jelinek_bow_shock, shue_magnetopause, ulf_wave_frequency,
+    ForeshockWaveMode, ForeshockField, empirical_foreshock,
+    KobelFluckigerMagnetosheath, GlobalMagnetosphere,
     MagneticMirror, MagneticBottle, getB_mirror, getB_bottle,
     TokamakCoils, TokamakProfile, getB_tokamak_coil, getB_tokamak_profile,
     ZPinch, getB_zpinch,
