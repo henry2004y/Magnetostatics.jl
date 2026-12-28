@@ -6,6 +6,112 @@ function _odil_prolongate_z end
 function _odil_eval_residual! end
 function _odil_eval_residual_and_jacobian! end
 function _odil_finalize end
+_odil_use_matrix_free(ctx) = false
+_odil_is_linear(ctx) = false
+
+struct _PCGBuffers{T}
+    x::Vector{T}
+    r::Vector{T}
+    z::Vector{T}
+    p::Vector{T}
+    Ap::Vector{T}
+    Jp::Vector{T}
+end
+
+function _PCGBuffers{T}(n_res::Int, n_unknowns::Int) where {T}
+    return _PCGBuffers{T}(
+        zeros(T, n_unknowns),
+        zeros(T, n_unknowns),
+        zeros(T, n_unknowns),
+        zeros(T, n_unknowns),
+        zeros(T, n_unknowns),
+        zeros(T, n_res),
+    )
+end
+
+function _col_sq_norms!(
+        h_diag::Vector{T}, d::Vector{T}, J::SparseMatrixCSC{T, Int}
+    ) where {T}
+    n = size(J, 2)
+    nzval = nonzeros(J)
+    @inbounds for col in 1:n
+        s = zero(T)
+        for ptr in nzrange(J, col)
+            v = nzval[ptr]
+            s += v * v
+        end
+        h_diag[col] = s
+        d[col] = max(s, one(T))
+    end
+    return nothing
+end
+
+function _solve_normal_eq_pcg!(
+        bufs::_PCGBuffers{T},
+        J::SparseMatrixCSC{T, Int},
+        g::Vector{T},
+        h_diag::Vector{T},
+        d::Vector{T},
+        lambda::T;
+        rtol::T = T(1.0e-4),
+        maxiters::Int = 500,
+    ) where {T}
+    n = length(g)
+    g_norm = norm(g)
+    if iszero(g_norm)
+        return zeros(T, n), true
+    end
+    x, r, z, p, Ap, Jp = bufs.x, bufs.r, bufs.z, bufs.p, bufs.Ap, bufs.Jp
+    fill!(x, zero(T))
+    @inbounds for k in 1:n
+        rk = -g[k]
+        r[k] = rk
+        m_inv = inv(h_diag[k] + lambda * d[k])
+        isfinite(m_inv) || return zeros(T, n), false
+        zk = m_inv * rk
+        z[k] = zk
+        p[k] = zk
+    end
+    rz = dot(r, z)
+    isfinite(rz) && rz > zero(T) || return zeros(T, n), false
+    tol = rtol * g_norm
+    for _ in 1:maxiters
+        mul!(Jp, J, p)
+        mul!(Ap, J', Jp)
+        @inbounds for k in 1:n
+            Ap[k] += lambda * d[k] * p[k]
+        end
+        pAp = dot(p, Ap)
+        if !isfinite(pAp) || pAp <= zero(T)
+            return zeros(T, n), false
+        end
+        alpha = rz / pAp
+        @inbounds for k in 1:n
+            x[k] += alpha * p[k]
+            r[k] -= alpha * Ap[k]
+        end
+        if norm(r) <= tol
+            all(isfinite, x) && return copy(x), true
+            return zeros(T, n), false
+        end
+        @inbounds for k in 1:n
+            z[k] = inv(h_diag[k] + lambda * d[k]) * r[k]
+        end
+        rz_new = dot(r, z)
+        if !isfinite(rz_new) || rz_new <= zero(T)
+            return zeros(T, n), false
+        end
+        beta = rz_new / rz
+        @inbounds for k in 1:n
+            p[k] = z[k] + beta * p[k]
+        end
+        rz = rz_new
+    end
+    if all(isfinite, x) && norm(r) < g_norm
+        return copy(x), true
+    end
+    return zeros(T, n), false
+end
 
 function _solve_normal_eq(
         H::SparseMatrixCSC{T, Int},
@@ -52,10 +158,42 @@ function _solve_odil_lm(
     r, J = _odil_eval_residual_and_jacobian!(r, z, ctx)
     cost = T(0.5) * dot(r, r)
     g = J' * r
-    H = J' * J
+    use_mf = linsolve === nothing && _odil_use_matrix_free(ctx)
+    H = use_mf ? nothing : J' * J
     d = Vector{T}(undef, ctx.n_unknowns)
-    @inbounds for k in 1:ctx.n_unknowns
-        d[k] = max(H[k, k], one(T))
+    h_diag = use_mf ? Vector{T}(undef, ctx.n_unknowns) : T[]
+    bufs = use_mf ? _PCGBuffers{T}(ctx.n_res, ctx.n_unknowns) : nothing
+    cg_maxiters = min(2000, max(500, ctx.n_unknowns ÷ 2))
+    if use_mf
+        _col_sq_norms!(h_diag, d, J)
+    else
+        @inbounds for k in 1:ctx.n_unknowns
+            d[k] = max(H[k, k], one(T))
+        end
+    end
+    if _odil_is_linear(ctx)
+        if use_mf
+            lin_maxiters = min(6000, max(2000, ctx.n_unknowns))
+            lin_rtol = max(T(1.0e-6), min(abstol, reltol) * T(100))
+            dz, ok = _solve_normal_eq_pcg!(
+                bufs, J, g, h_diag, d, T(1.0e-8); rtol = lin_rtol, maxiters = lin_maxiters
+            )
+            if ok
+                z = z .+ dz
+                _odil_eval_residual!(r, z, ctx)
+                return z, r, true, 1
+            end
+        else
+            for lam in (T(1.0e-12), T(1.0e-10), T(1.0e-8), T(1.0e-6))
+                dz, ok = _solve_normal_eq(H, g, d, lam, linsolve)
+                if ok
+                    z = z .+ dz
+                    _odil_eval_residual!(r, z, ctx)
+                    return z, r, true, 1
+                end
+            end
+        end
+        return z, r, false, 1
     end
     lambda = T(1.0e-6)
     nu = T(2)
@@ -65,11 +203,19 @@ function _solve_odil_lm(
 
     for iter in 1:maxiters
         iters = iter
-        if norm(g, Inf) <= abstol * g_scale
+        g_inf = norm(g, Inf)
+        if g_inf <= abstol * g_scale
             converged = true
             break
         end
-        dz, ok = _solve_normal_eq(H, g, d, lambda, linsolve)
+        dz, ok = if use_mf
+            cg_rtol = clamp(T(0.05) * (g_inf / g_scale), T(1.0e-5), T(1.0e-2))
+            _solve_normal_eq_pcg!(
+                bufs, J, g, h_diag, d, lambda; rtol = cg_rtol, maxiters = cg_maxiters
+            )
+        else
+            _solve_normal_eq(H, g, d, lambda, linsolve)
+        end
         if !ok
             lambda *= T(10)
             lambda > T(1.0e16) && break
@@ -82,7 +228,12 @@ function _solve_odil_lm(
         z_trial = z .+ dz
         _odil_eval_residual!(r_trial, z_trial, ctx)
         cost_trial = T(0.5) * dot(r_trial, r_trial)
-        pred = T(0.5) * dot(dz, lambda .* (d .* dz) .- g)
+        pred = if use_mf
+            mul!(bufs.Jp, J, dz)
+            -dot(g, dz) - T(0.5) * dot(bufs.Jp, bufs.Jp)
+        else
+            T(0.5) * dot(dz, lambda .* (d .* dz) .- g)
+        end
         rho = pred > zero(T) ? (cost - cost_trial) / pred : -one(T)
         if isfinite(cost_trial) && rho > zero(T)
             z = z_trial
@@ -90,9 +241,13 @@ function _solve_odil_lm(
             cost = cost_trial
             r, J = _odil_eval_residual_and_jacobian!(r, z, ctx)
             g = J' * r
-            H = J' * J
-            @inbounds for k in 1:ctx.n_unknowns
-                d[k] = max(H[k, k], one(T))
+            if use_mf
+                _col_sq_norms!(h_diag, d, J)
+            else
+                H = J' * J
+                @inbounds for k in 1:ctx.n_unknowns
+                    d[k] = max(H[k, k], one(T))
+                end
             end
             t = T(2) * rho - one(T)
             lambda = max(lambda * max(T(1) / T(3), one(T) - t * t * t), T(1.0e-12))

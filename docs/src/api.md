@@ -148,8 +148,14 @@ PressureObservations
 CurrentObservations
 FluxGrid2D
 FluxField2D
+ScalarPotentialGrid3D
+ScalarPotentialField3D
+scalar_potential
+VectorPotentialGrid3D
+VectorPotentialField3D
 VacuumModel
 GradShafranovModel
+ForceFreeModel
 ```
 
 ### Choosing a reconstruction model
