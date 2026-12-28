@@ -365,7 +365,7 @@ function solve(::VectorPotential, ::GlobalMagnetosphere{false}, r)
     throw(
         ArgumentError(
             "vector_potential is unavailable for GlobalMagnetosphere when " *
-            "potential_blend == false (inner_field lacks vector_potential)."
+                "potential_blend == false (inner_field lacks vector_potential)."
         )
     )
 end

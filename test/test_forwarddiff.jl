@@ -6,6 +6,17 @@ using ForwardDiff
 using StaticArrays
 using LinearAlgebra
 
+struct _TimeScaledFDField{F <: AbstractMagneticField} <: AbstractMagneticField
+    base::F
+end
+
+@inline (f::_TimeScaledFDField)(r) = f.base(r)
+@inline (f::_TimeScaledFDField)(r, t) = (1 + 0.1 * t) * f.base(r)
+@inline function Magnetostatics.vector_potential(f::_TimeScaledFDField, r)
+    return vector_potential(f.base, r)
+end
+@inline Magnetostatics.at(f::_TimeScaledFDField, t, args...) = (1 + 0.1 * t) * f.base
+
 function _ad_curl(f, r)
     J = ForwardDiff.jacobian(f, r)
     return SVector(J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2])
@@ -185,7 +196,35 @@ end
             @test all(isfinite, g)
         end
 
-        @test all(isfinite, ForwardDiff.derivative(t -> fs_par(SA[15.0, -5.0, 0.3], t), 1.0))
+        pt_fs = SA[15.0, -5.0, 0.3]
+        dt_fs = ForwardDiff.derivative(t -> fs_par(pt_fs, t), 1.0)
+        dt_at = ForwardDiff.derivative(t -> Magnetostatics.at(fs_par, t)(pt_fs), 1.0)
+        @test all(isfinite, dt_fs)
+        @test isapprox(dt_at, dt_fs; rtol = 1.0e-12)
+
+        gm_td = GlobalMagnetosphere(
+            _TimeScaledFDField(Dipole(SA[0.0, 0.0, -3.1e4]));
+            mp_standoff = 10.0, mp_curvature = 10.0, mp_thickness = 0.5,
+            bow_shock = ParaboloidBowShock(;
+                standoff = 14.0, curvature = 18.0, thickness = 0.5
+            ),
+            sheath_field = _TimeScaledFDField(
+                KobelFluckigerMagnetosheath(SA[4.0, -4.0, -2.0], 10.0, 14.0)
+            ),
+            imf = SA[4.0, -4.0, -2.0],
+            foreshock = NullField(),
+            potential_blend = true,
+        )
+        for r_tr in (SA[10.0, 2.0, 0.5], SA[14.0, -2.0, 0.5])
+            JB_tr = ForwardDiff.jacobian(r -> gm_td(r, 1.5), r_tr)
+            @test all(isfinite, JB_tr)
+            @test abs(tr(JB_tr)) <= 1.0e-11 * max(1.0, opnorm(JB_tr, Inf))
+            dt_gm = ForwardDiff.derivative(t -> gm_td(r_tr, t), 1.5)
+            h_t = 1.0e-6
+            dt_fd = (gm_td(r_tr, 1.5 + h_t) - gm_td(r_tr, 1.5 - h_t)) / (2 * h_t)
+            @test all(isfinite, dt_gm)
+            @test isapprox(dt_gm, dt_fd; rtol = 1.0e-6)
+        end
     end
 end
 

@@ -5,9 +5,6 @@ struct _ValGrad{T}
     grad::SVector{3, T}
 end
 
-@inline _vg_const(c, ::Type{T}) where {T} = _ValGrad(T(c), zero(SVector{3, T}))
-@inline _vg_zero(::Type{T}) where {T} = _ValGrad(zero(T), zero(SVector{3, T}))
-
 @inline Base.:+(a::_ValGrad, b::_ValGrad) = _ValGrad(a.val + b.val, a.grad + b.grad)
 @inline Base.:-(a::_ValGrad, b::_ValGrad) = _ValGrad(a.val - b.val, a.grad - b.grad)
 @inline Base.:-(a::_ValGrad) = _ValGrad(-a.val, -a.grad)
@@ -35,10 +32,6 @@ end
 @inline Base.:*(a::_ValGrad, b::Real) = _ValGrad(a.val * b, a.grad * b)
 @inline Base.:*(a::Real, b::_ValGrad) = _ValGrad(a * b.val, a * b.grad)
 @inline Base.:/(a::_ValGrad, b::Real) = _ValGrad(a.val / b, a.grad / b)
-@inline function Base.:/(a::Real, b::_ValGrad)
-    inv_b = inv(b.val)
-    return _ValGrad(a * inv_b, (-a * inv_b * inv_b) * b.grad)
-end
 
 @inline function Base.inv(a::_ValGrad)
     inv_a = inv(a.val)
@@ -105,7 +98,7 @@ Abstract supertype for smooth analytical bow shock surfaces `g(r) = 0`, where
 abstract type AbstractBowShock end
 
 """
-    ParaboloidBowShock{T <: AbstractFloat} <: AbstractBowShock
+    ParaboloidBowShock{T <: Real} <: AbstractBowShock
 
 Axisymmetric paraboloid bow shock surface:
 `g(r) = x - standoff + (y^2 + z^2) / (2 * curvature)`.
@@ -115,7 +108,7 @@ Axisymmetric paraboloid bow shock surface:
 - `curvature::T`: Nose radius of curvature (same units as `standoff`).
 - `thickness::T`: Transition layer half-width.
 """
-struct ParaboloidBowShock{T <: AbstractFloat} <: AbstractBowShock
+struct ParaboloidBowShock{T <: Real} <: AbstractBowShock
     standoff::T
     curvature::T
     thickness::T
@@ -129,7 +122,7 @@ function ParaboloidBowShock(; standoff = 13.0, curvature = 24.0, thickness = 0.5
 end
 
 """
-    HyperboloidBowShock{T <: AbstractFloat} <: AbstractBowShock
+    HyperboloidBowShock{T <: Real} <: AbstractBowShock
 
 Axisymmetric hyperboloid bow shock surface matching [`AnalyticalMagnetosphere`](@ref):
 `g(r) = x - standoff + sqrt(flaring * (y^2 + z^2) + hyperboloid^2) - hyperboloid`.
@@ -140,7 +133,7 @@ Axisymmetric hyperboloid bow shock surface matching [`AnalyticalMagnetosphere`](
 - `hyperboloid::T`: Hyperboloid nose parameter `B`.
 - `thickness::T`: Transition layer half-width.
 """
-struct HyperboloidBowShock{T <: AbstractFloat} <: AbstractBowShock
+struct HyperboloidBowShock{T <: Real} <: AbstractBowShock
     standoff::T
     flaring::T
     hyperboloid::T
@@ -332,11 +325,11 @@ end
 end
 
 """
-    ForeshockWaveMode{T <: AbstractFloat}
+    ForeshockWaveMode{T <: Real}
 
 Single plane-wave oblique ULF mode used inside [`ForeshockField`](@ref).
 """
-struct ForeshockWaveMode{T <: AbstractFloat}
+struct ForeshockWaveMode{T <: Real}
     k::SVector{3, T}
     e1::SVector{3, T}
     e2::SVector{3, T}
@@ -349,7 +342,7 @@ struct ForeshockWaveMode{T <: AbstractFloat}
 end
 
 """
-    ForeshockField{N, BS <: AbstractBowShock, T <: AbstractFloat} <: AbstractMagneticField
+    ForeshockField{N, BS <: AbstractBowShock, T <: Real} <: AbstractMagneticField
 
 Divergence-free analytical foreshock magnetic field perturbation defined via a
 smoothly modulated wave vector potential:
@@ -360,8 +353,8 @@ The envelope `w_fs(r)` smoothly selects the upstream (or weakly transmitted
 magnetosheath) region connected to the quasi-parallel bow shock along the
 `E × B`-swept backstreaming ion beam direction, with exponential decay upstream.
 """
-struct ForeshockField{N, BS <: AbstractBowShock, T <: AbstractFloat} <:
-       AbstractMagneticField
+struct ForeshockField{N, BS <: AbstractBowShock, T <: Real} <:
+    AbstractMagneticField
     bow_shock::BS
     b_hat::SVector{3, T}
     u_hat::SVector{3, T}
@@ -702,26 +695,31 @@ end
     return w * B_w + cross(grad_w, A_w)
 end
 
-@inline function at(fs::ForeshockField{N, BS, T}, t) where {N, BS, T}
-    tt = T(t)
-    new_modes = SVector{N, ForeshockWaveMode{T}}(
+@inline function at(
+        fs::ForeshockField{N, BS, T}, t, args...; kw...
+    ) where {N, BS, T}
+    U = float(promote_type(T, typeof(t)))
+    tt = U(t)
+    new_modes = SVector{N, ForeshockWaveMode{U}}(
         ntuple(N) do j
             m = fs.modes[j]
-            ForeshockWaveMode{T}(
-                m.k, m.e1, m.e2, m.amp, m.eps1, m.eps2,
-                zero(T), m.phase - m.omega * tt, m.inv_k,
+            ForeshockWaveMode{U}(
+                SVector{3, U}(m.k), SVector{3, U}(m.e1), SVector{3, U}(m.e2),
+                U(m.amp), U(m.eps1), U(m.eps2),
+                zero(U), U(m.phase) - U(m.omega) * tt, U(m.inv_k),
             )
         end
     )
-    return ForeshockField{N, BS, T}(
-        fs.bow_shock, fs.b_hat, fs.u_hat, new_modes,
-        fs.cos_theta_crit, fs.cos_theta_width, fs.edge_width,
-        fs.decay_length, fs.sheath_transmission, fs.steepening,
+    bs_u = U === T ? fs.bow_shock : _convert_bow_shock(U, fs.bow_shock)
+    return ForeshockField{N, typeof(bs_u), U}(
+        bs_u, SVector{3, U}(fs.b_hat), SVector{3, U}(fs.u_hat), new_modes,
+        U(fs.cos_theta_crit), U(fs.cos_theta_width), U(fs.edge_width),
+        U(fs.decay_length), U(fs.sheath_transmission), U(fs.steepening),
     )
 end
 
 """
-    KobelFluckigerMagnetosheath{T <: AbstractFloat} <: AbstractMagneticField
+    KobelFluckigerMagnetosheath{T <: Real} <: AbstractMagneticField
 
 Analytical potential-flow magnetosheath model (Kobel & Flückiger 1994) between
 confocal paraboloidal magnetopause and bow shock surfaces.
@@ -729,7 +727,7 @@ confocal paraboloidal magnetopause and bow shock surfaces.
 Evaluated from a smoothly regularized vector potential so `∇⋅B = 0` and
 `B = ∇ × A` hold everywhere, including near the parabolic focus.
 """
-struct KobelFluckigerMagnetosheath{T <: AbstractFloat} <: AbstractMagneticField
+struct KobelFluckigerMagnetosheath{T <: Real} <: AbstractMagneticField
     B0::SVector{3, T}
     mp_standoff::T
     bs_standoff::T
@@ -763,7 +761,7 @@ end
     r_eps = eps_s * FT(0.1)
     r = sqrt(xt * xt + y * y + z * z + r_eps * r_eps)
     s = _smooth_pos(r + xt, eps_s)
-    ln_s = log(s)
+    ln_s = log(s / FT(kf.mu_mp2))
     B0x, B0y, B0z = FT(kf.B0[1]), FT(kf.B0[2]), FT(kf.B0[3])
     c1 = FT(0.5) * FT(kf.C)
     c2 = FT(kf.C) * FT(kf.mu_mp2)
@@ -807,14 +805,14 @@ used across the magnetopause transition layer for empirical inner models that do
 not define `vector_potential`.
 """
 struct GlobalMagnetosphere{
-    VPBlend,
-    IN <: AbstractMagneticField,
-    IMF <: AbstractMagneticField,
-    SH <: AbstractMagneticField,
-    FS <: AbstractMagneticField,
-    BS <: AbstractBowShock,
-    T <: AbstractFloat,
-} <: AbstractMagneticField
+        VPBlend,
+        IN <: AbstractMagneticField,
+        IMF <: AbstractMagneticField,
+        SH <: AbstractMagneticField,
+        FS <: AbstractMagneticField,
+        BS <: AbstractBowShock,
+        T <: Real,
+    } <: AbstractMagneticField
     inner_field::IN
     imf_field::IMF
     sheath_field::SH
@@ -945,10 +943,12 @@ end
 @inline function _gm_outer_eval(
         gm::GlobalMagnetosphere, r_vec::SVector{3, FT}, t::FT
     ) where {FT}
-    A_imf = vector_potential(gm.imf_field, r_vec)
-    B_imf = gm.imf_field(r_vec, t)
-    A_sh = vector_potential(gm.sheath_field, r_vec)
-    B_sh = gm.sheath_field(r_vec, t)
+    imf_t = at(gm.imf_field, t)
+    sh_t = at(gm.sheath_field, t)
+    B_imf = imf_t === gm.imf_field ? gm.imf_field(r_vec, t) : imf_t(r_vec)
+    A_imf = vector_potential(imf_t, r_vec)
+    B_sh = sh_t === gm.sheath_field ? gm.sheath_field(r_vec, t) : sh_t(r_vec)
+    A_sh = vector_potential(sh_t, r_vec)
     dist_bs, grad_dist_bs = _bs_dist_and_grad(gm.bow_shock, r_vec)
     w_bs, dw_bs = tanh_weight(dist_bs, FT(gm.bow_shock.thickness))
     grad_w_bs = dw_bs * grad_dist_bs
@@ -1002,8 +1002,11 @@ end
     dist_mp = r_vec[1] - FT(gm.mp_standoff) + (r_vec[2]^2 + r_vec[3]^2) / (2 * rc)
     w_mp, dw_mp = tanh_weight(dist_mp, FT(gm.mp_thickness))
     grad_w_mp = dw_mp * SVector{3, FT}(one(FT), r_vec[2] / rc, r_vec[3] / rc)
-    B_in = isempty(kw) ? gm.inner_field(r_vec, tt) : gm.inner_field(r_vec, tt; kw...)
-    A_in = vector_potential(gm.inner_field, r_vec)
+    in_t = isempty(kw) ? at(gm.inner_field, tt) : at(gm.inner_field, tt; kw...)
+    B_in = in_t === gm.inner_field ?
+        (isempty(kw) ? gm.inner_field(r_vec, tt) : gm.inner_field(r_vec, tt; kw...)) :
+        in_t(r_vec)
+    A_in = vector_potential(in_t, r_vec)
     A_out, B_out = _gm_outer_eval(gm, r_vec, tt)
     return w_mp * B_in + (one(FT) - w_mp) * B_out +
         cross(grad_w_mp, A_in - A_out) + gm.foreshock(r_vec, tt)
@@ -1020,7 +1023,10 @@ end
     rc = FT(gm.mp_curvature)
     dist_mp = r_vec[1] - FT(gm.mp_standoff) + (r_vec[2]^2 + r_vec[3]^2) / (2 * rc)
     w_mp, _ = tanh_weight(dist_mp, FT(gm.mp_thickness))
-    B_in = isempty(kw) ? gm.inner_field(r_vec, tt) : gm.inner_field(r_vec, tt; kw...)
+    in_t = isempty(kw) ? at(gm.inner_field, tt) : at(gm.inner_field, tt; kw...)
+    B_in = in_t === gm.inner_field ?
+        (isempty(kw) ? gm.inner_field(r_vec, tt) : gm.inner_field(r_vec, tt; kw...)) :
+        in_t(r_vec)
     _, B_out = _gm_outer_eval(gm, r_vec, tt)
     return w_mp * B_in + (one(FT) - w_mp) * B_out + gm.foreshock(r_vec, tt)
 end
@@ -1032,7 +1038,8 @@ end
         at(gm.inner_field, t, args...; kw...)
     imf_at = at(gm.imf_field, t)
     sh_at = at(gm.sheath_field, t)
-    fs_at = at(gm.foreshock, t)
+    fs_at = isempty(kw) ? at(gm.foreshock, t, args...) :
+        at(gm.foreshock, t, args...; kw...)
     if in_at === gm.inner_field && imf_at === gm.imf_field &&
             sh_at === gm.sheath_field && fs_at === gm.foreshock
         return gm
@@ -1040,6 +1047,8 @@ end
     return GlobalMagnetosphere{
         VPBlend, typeof(in_at), typeof(imf_at), typeof(sh_at),
         typeof(fs_at), BS, T,
-    }(in_at, imf_at, sh_at, fs_at, gm.bow_shock, gm.mp_standoff, gm.mp_curvature,
-        gm.mp_thickness)
+    }(
+        in_at, imf_at, sh_at, fs_at, gm.bow_shock, gm.mp_standoff, gm.mp_curvature,
+        gm.mp_thickness
+    )
 end

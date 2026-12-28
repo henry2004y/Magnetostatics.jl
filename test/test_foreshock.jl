@@ -47,6 +47,23 @@ end
     return _MockEmpiricalField{T}(f.B0 + SVector(T(t), zero(T), zero(T)), from)
 end
 
+struct _TimeScaledField{F <: AbstractMagneticField} <: AbstractMagneticField
+    base::F
+end
+
+@inline (f::_TimeScaledField)(r) = f.base(r)
+@inline (f::_TimeScaledField)(r, t) = (1 + 0.1 * t) * f.base(r)
+@inline function Magnetostatics.vector_potential(f::_TimeScaledField, r)
+    return vector_potential(f.base, r)
+end
+@inline Magnetostatics.at(f::_TimeScaledField, t, args...) = (1 + 0.1 * t) * f.base
+
+struct _ErrorVPField <: AbstractMagneticField end
+@inline (::_ErrorVPField)(r) = SA[0.0, 0.0, 0.0]
+function Magnetostatics.vector_potential(::_ErrorVPField, r)
+    throw(ErrorException("unexpected vp error"))
+end
+
 @testset "Bow shock geometry and empirical scaling" begin
     bs_p = ParaboloidBowShock(; standoff = 13.0, curvature = 24.0, thickness = 0.5)
     @test bs_p.standoff == 13.0
@@ -224,6 +241,40 @@ end
     b32 = fs32(SA[15.0f0, -5.0f0, 0.2f0])
     @test eltype(b32) === Float32
     @test all(isfinite, b32)
+
+    # Trailing positional & keyword context forwarded through at()
+    @test Magnetostatics.at(comp, 1.2, :GSM)(r_up) ≈ comp(r_up, 1.2) rtol = 1.0e-12
+    @test !(Magnetostatics.at(comp, 1.2, :GSM)(r_up) ≈ comp(r_up, 0.0))
+    @test Magnetostatics.at(fs, 1.2, :GSM; extra = true)(r_up) ≈ fs(r_up, 1.2) rtol = 1.0e-12
+
+    # Tuple inputs, polarizations, zero solar wind, explicit imf override
+    fs_tup = ForeshockField(;
+        bow_shock = bs, imf = (4.0, -4.0, 0.0), v_sw = (-0.06, 0.0, 0.0),
+        wavelength = 2.0, polarization = :right,
+    )
+    @test all(isfinite, fs_tup(r_up))
+    fs_ell = ForeshockField(;
+        bow_shock = bs, imf = SA[4.0, -4.0, 0.0], v_sw = SA[0.0, 0.0, 0.0],
+        wavelength = 2.0, polarization = :elliptical,
+    )
+    @test fs_ell.u_hat == fs_ell.b_hat
+    fs_ovr = ForeshockField(mag; imf = SA[4.0, -4.0, 0.0], wavelength = 2.0)
+    @test fs_ovr.b_hat ≈ normalize(SA[4.0, -4.0, 0.0])
+
+    # Validation and short-input errors
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, imf = [1.0, 2.0])
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, imf = (1.0, 2.0))
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, imf = SA[0.0, 0.0, 0.0])
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, polarization = :invalid)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, n_modes = 0)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, wavelength = 0.0)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, steepening = 1.0)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, sheath_transmission = 1.5)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, theta_width = 0.0)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, edge_width = 0.0)
+    @test_throws ArgumentError ForeshockField(; bow_shock = bs, decay_length = 0.0)
+    @test_throws ArgumentError fs(SA[1.0, 2.0])
+    @test_throws ArgumentError fs(SA[1.0, 2.0], 0.5)
 end
 
 @testset "KobelFluckigerMagnetosheath" begin
@@ -259,6 +310,7 @@ end
     @test all(isfinite, kf(SA[r_mp / 2, 0.0, 0.0]))
     @test all(isfinite, kf(SA[0.0, 0.0, 0.0]))
     @test _zero_alloc(kf, r_sh) == 0
+    @test_throws ArgumentError kf(SA[1.0, 2.0])
 end
 
 @testset "GlobalMagnetosphere" begin
@@ -299,6 +351,76 @@ end
     )
     @test gm_si.mp_standoff > 1.0e7
     @test all(isfinite, gm_si(SA[18.0 * 6.3712e6, -6.0 * 6.3712e6, 0.0]))
+
+    # Unit-invariant Kobel-Fluckiger gauge between :RE_nT and :SI at transitions
+    re_m = 6.3712e6
+    gm_re_s = GlobalMagnetosphere(
+        Dipole(SA[0.0, 0.0, -3.1e4]; k = 1.0);
+        pdyn = 2.0, imf = SA[4.0, -4.0, -2.0], v_sw = 400.0,
+        units = :RE_nT, include_foreshock = false,
+    )
+    gm_si_s = GlobalMagnetosphere(
+        Dipole(SA[0.0, 0.0, -3.1e4 * 1.0e-9 * re_m^3]; k = 1.0);
+        pdyn = 2.0, imf = SA[4.0e-9, -4.0e-9, -2.0e-9], v_sw = 4.0e5,
+        units = :SI, include_foreshock = false,
+    )
+    for r_chk in (
+            SA[gm_re_s.mp_standoff, 2.0, 0.5],
+            SA[11.8, -2.0, 0.5],
+            SA[gm_re_s.bow_shock.standoff, -2.0, 0.5],
+            SA[16.0, -8.0, 0.5],
+        )
+        @test gm_si_s(re_m * r_chk) ≈ 1.0e-9 * gm_re_s(r_chk) rtol = 1.0e-6
+    end
+    @test Magnetostatics.at(gm_re_s, 1.0) === gm_re_s
+
+    # Time-consistent inner & sheath potentials across both transitions
+    kf_td = KobelFluckigerMagnetosheath(imf, 10.0, 14.0)
+    gm_td = GlobalMagnetosphere(
+        _TimeScaledField(dip);
+        mp_standoff = 10.0, mp_curvature = 10.0, mp_thickness = 0.5,
+        bow_shock = ParaboloidBowShock(; standoff = 14.0, curvature = 18.0, thickness = 0.5),
+        sheath_field = _TimeScaledField(kf_td),
+        imf = imf,
+        foreshock = NullField(),
+        potential_blend = true,
+    )
+    t_td = 1.7
+    gm_td_t = Magnetostatics.at(gm_td, t_td)
+    for r_tr in (SA[10.0, 2.0, 0.5], SA[14.0, -2.0, 0.5])
+        @test gm_td(r_tr, t_td) ≈ gm_td_t(r_tr) rtol = 1.0e-12
+        @test abs(_fd_div(p -> gm_td(p, t_td), r_tr)) < 1.0e-4 * max(1.0, norm(gm_td(r_tr, t_td)))
+    end
+
+    # Explicit overrides: mp_standoff >= empirical bs_standoff, hyperboloid bs, errors
+    gm_exp = GlobalMagnetosphere(
+        dip;
+        pdyn = 2.0, imf = imf, mp_standoff = 15.0, mp_curvature = 16.0, mp_thickness = 0.6,
+        potential_blend = false,
+    )
+    @test gm_exp isa GlobalMagnetosphere{false}
+    @test gm_exp.bow_shock.standoff > 15.0
+
+    gm_hyp = GlobalMagnetosphere(
+        dip;
+        imf = imf, mp_standoff = 10.0,
+        bow_shock = HyperboloidBowShock(;
+            standoff = 13.5, flaring = 0.35, hyperboloid = 4.0, thickness = 0.5
+        ),
+        include_foreshock = false,
+    )
+    @test all(isfinite, gm_hyp(SA[13.5, 2.0, 1.0]))
+
+    @test_throws ArgumentError GlobalMagnetosphere(dip; units = :CGS)
+    @test_throws ArgumentError GlobalMagnetosphere(dip; mp_standoff = -1.0)
+    @test_throws ArgumentError GlobalMagnetosphere(
+        dip; mp_standoff = 15.0, bow_shock = ParaboloidBowShock(; standoff = 14.0)
+    )
+    @test_throws ErrorException GlobalMagnetosphere(_ErrorVPField(); mp_standoff = 10.0)
+    @test_throws ArgumentError gm_vp(SA[1.0, 2.0])
+    @test_throws ArgumentError gm_vp(SA[1.0, 2.0], 0.5)
+    @test_throws ArgumentError gm_emp(SA[1.0, 2.0])
+    @test_throws ArgumentError gm_emp(SA[1.0, 2.0], 0.5)
 end
 
 end # module test_foreshock
