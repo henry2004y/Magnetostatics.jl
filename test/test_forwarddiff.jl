@@ -6,6 +6,17 @@ using ForwardDiff
 using StaticArrays
 using LinearAlgebra
 
+struct _TimeScaledFDField{F <: AbstractMagneticField} <: AbstractMagneticField
+    base::F
+end
+
+@inline (f::_TimeScaledFDField)(r) = f.base(r)
+@inline (f::_TimeScaledFDField)(r, t) = (1 + 0.1 * t) * f.base(r)
+@inline function Magnetostatics.vector_potential(f::_TimeScaledFDField, r)
+    return vector_potential(f.base, r)
+end
+@inline Magnetostatics.at(f::_TimeScaledFDField, t, args...) = (1 + 0.1 * t) * f.base
+
 function _ad_curl(f, r)
     J = ForwardDiff.jacobian(f, r)
     return SVector(J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2])
@@ -48,6 +59,35 @@ end
             intrinsic_dipole = Dipole(SA[0.0, 0.0, 1.0e4]),
             imf_field = UniformField(SA[0.0, 0.0, -5.0e-9]),
             has_shock = true
+        )
+        bs_par = ParaboloidBowShock(; standoff = 13.0, curvature = 24.0, thickness = 0.5)
+        fs_par = ForeshockField(;
+            bow_shock = bs_par, imf = SA[4.0, -4.0, 0.0],
+            v_sw = SA[-0.06, 0.0, 0.0], wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        fs_steep = ForeshockField(;
+            bow_shock = bs_par, imf = SA[4.0, -4.0, 0.0],
+            v_sw = SA[-0.06, 0.0, 0.0], wavelength = 2.0, relative_amplitude = 0.5,
+            steepening = 0.3,
+        )
+        fs_hyp_pos = ForeshockField(;
+            bow_shock = HyperboloidBowShock(;
+                standoff = 13.0, flaring = 0.04, hyperboloid = 3.0, thickness = 0.5
+            ),
+            imf = SA[4.0, -4.0, 0.0], v_sw = SA[-0.01, 0.0, 0.0],
+            beam_speed_ratio = Inf, wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        fs_hyp_neg = ForeshockField(;
+            bow_shock = HyperboloidBowShock(;
+                standoff = 13.0, flaring = 2.0, hyperboloid = 3.0, thickness = 0.5
+            ),
+            imf = SA[4.0, -6.0, 0.0], v_sw = SA[-0.01, 0.0, 0.0],
+            beam_speed_ratio = Inf, wavelength = 2.0, relative_amplitude = 0.5,
+        )
+        kf_ms = KobelFluckigerMagnetosheath(SA[2.0, 3.0, -5.0], 10.0, 14.0)
+        gm_fd = GlobalMagnetosphere(
+            Dipole(SA[0.0, 0.0, -3.1e4]); pdyn = 2.0, imf = SA[4.0, -4.0, -2.0],
+            v_sw = 400.0,
         )
         tok_prof = TokamakProfile(nr -> nr^2 + 2 * nr + 0.5, 0.5, 1.0, 1.0)
         sol_thin = Solenoid(0.5, 1.2, 500.0)
@@ -105,6 +145,13 @@ end
             (TokamakCoils(0.5, 1.0, 1.0e3, 500.0), r_gen, false, false, false),
             (tok_prof, r_tok, false, false, true),
             (mag, r_mag, true, false, true),
+            (fs_par, SA[15.0, -5.0, 0.3], true, false, true),
+            (fs_steep, SA[15.0, -5.0, 0.3], true, false, true),
+            (fs_hyp_pos, SA[16.0, -4.0, 0.2], true, false, true),
+            (fs_hyp_neg, SA[16.0, -6.0, 0.2], true, false, true),
+            (kf_ms, SA[12.0, 3.0, -2.0], true, false, true),
+            (kf_ms, SA[5.0, 0.0, 0.0], true, false, true),
+            (gm_fd, SA[15.0, -5.0, 0.3], true, false, true),
         ]
 
         for (field, pt, has_vp, check_j, div_free) in fields
@@ -147,6 +194,36 @@ end
             pt = f_flux isa SolovevEquilibrium ? r_cyl : r_gen
             g = ForwardDiff.gradient(r -> poloidal_flux(f_flux, r), pt)
             @test all(isfinite, g)
+        end
+
+        pt_fs = SA[15.0, -5.0, 0.3]
+        dt_fs = ForwardDiff.derivative(t -> fs_par(pt_fs, t), 1.0)
+        dt_at = ForwardDiff.derivative(t -> Magnetostatics.at(fs_par, t)(pt_fs), 1.0)
+        @test all(isfinite, dt_fs)
+        @test isapprox(dt_at, dt_fs; rtol = 1.0e-12)
+
+        gm_td = GlobalMagnetosphere(
+            _TimeScaledFDField(Dipole(SA[0.0, 0.0, -3.1e4]));
+            mp_standoff = 10.0, mp_curvature = 10.0, mp_thickness = 0.5,
+            bow_shock = ParaboloidBowShock(;
+                standoff = 14.0, curvature = 18.0, thickness = 0.5
+            ),
+            sheath_field = _TimeScaledFDField(
+                KobelFluckigerMagnetosheath(SA[4.0, -4.0, -2.0], 10.0, 14.0)
+            ),
+            imf = SA[4.0, -4.0, -2.0],
+            foreshock = NullField(),
+            potential_blend = true,
+        )
+        for r_tr in (SA[10.0, 2.0, 0.5], SA[14.0, -2.0, 0.5])
+            JB_tr = ForwardDiff.jacobian(r -> gm_td(r, 1.5), r_tr)
+            @test all(isfinite, JB_tr)
+            @test abs(tr(JB_tr)) <= 1.0e-11 * max(1.0, opnorm(JB_tr, Inf))
+            dt_gm = ForwardDiff.derivative(t -> gm_td(r_tr, t), 1.5)
+            h_t = 1.0e-6
+            dt_fd = (gm_td(r_tr, 1.5 + h_t) - gm_td(r_tr, 1.5 - h_t)) / (2 * h_t)
+            @test all(isfinite, dt_gm)
+            @test isapprox(dt_gm, dt_fd; rtol = 1.0e-6)
         end
     end
 end
