@@ -59,7 +59,7 @@ function _solve_normal_eq_pcg!(
     n = length(g)
     g_norm = norm(g)
     if iszero(g_norm)
-        return zeros(T, n), true
+        return zeros(T, n), true, true
     end
     x, r, z, p, Ap, Jp = bufs.x, bufs.r, bufs.z, bufs.p, bufs.Ap, bufs.Jp
     fill!(x, zero(T))
@@ -67,13 +67,13 @@ function _solve_normal_eq_pcg!(
         rk = -g[k]
         r[k] = rk
         m_inv = inv(h_diag[k] + lambda * d[k])
-        isfinite(m_inv) || return zeros(T, n), false
+        isfinite(m_inv) || return zeros(T, n), false, false
         zk = m_inv * rk
         z[k] = zk
         p[k] = zk
     end
     rz = dot(r, z)
-    isfinite(rz) && rz > zero(T) || return zeros(T, n), false
+    isfinite(rz) && rz > zero(T) || return zeros(T, n), false, false
     tol = rtol * g_norm
     for _ in 1:maxiters
         mul!(Jp, J, p)
@@ -83,7 +83,7 @@ function _solve_normal_eq_pcg!(
         end
         pAp = dot(p, Ap)
         if !isfinite(pAp) || pAp <= zero(T)
-            return zeros(T, n), false
+            return zeros(T, n), false, false
         end
         alpha = rz / pAp
         @inbounds for k in 1:n
@@ -91,15 +91,15 @@ function _solve_normal_eq_pcg!(
             r[k] -= alpha * Ap[k]
         end
         if norm(r) <= tol
-            all(isfinite, x) && return copy(x), true
-            return zeros(T, n), false
+            all(isfinite, x) && return copy(x), true, true
+            return zeros(T, n), false, false
         end
         @inbounds for k in 1:n
             z[k] = inv(h_diag[k] + lambda * d[k]) * r[k]
         end
         rz_new = dot(r, z)
         if !isfinite(rz_new) || rz_new <= zero(T)
-            return zeros(T, n), false
+            return zeros(T, n), false, false
         end
         beta = rz_new / rz
         @inbounds for k in 1:n
@@ -108,9 +108,9 @@ function _solve_normal_eq_pcg!(
         rz = rz_new
     end
     if all(isfinite, x) && norm(r) < g_norm
-        return copy(x), true
+        return copy(x), true, false
     end
-    return zeros(T, n), false
+    return zeros(T, n), false, false
 end
 
 function _solve_normal_eq(
@@ -171,57 +171,80 @@ function _solve_odil_lm(
             d[k] = max(H[k, k], one(T))
         end
     end
-    if _odil_is_linear(ctx)
+    is_lin = _odil_is_linear(ctx)
+    g_scale = max(one(T), norm(g, Inf))
+    lin_iters = 0
+    if is_lin
         if use_mf
             lin_maxiters = min(6000, max(2000, ctx.n_unknowns))
             lin_rtol = max(T(1.0e-6), min(abstol, reltol) * T(100))
-            dz, ok = _solve_normal_eq_pcg!(
-                bufs, J, g, h_diag, d, T(1.0e-8); rtol = lin_rtol, maxiters = lin_maxiters
+            dz, ok, tol_met = _solve_normal_eq_pcg!(
+                bufs, J, g, h_diag, d, T(1.0e-10); rtol = lin_rtol, maxiters = lin_maxiters
             )
             if ok
-                z = z .+ dz
-                _odil_eval_residual!(r, z, ctx)
-                return z, r, true, 1
+                z_trial = z .+ dz
+                _odil_eval_residual!(r_trial, z_trial, ctx)
+                cost_trial = T(0.5) * dot(r_trial, r_trial)
+                if isfinite(cost_trial) && cost_trial <= cost
+                    z = z_trial
+                    r .= r_trial
+                    cost = cost_trial
+                    g = J' * r
+                    lin_iters = 1
+                    if tol_met && norm(g, Inf) <= max(abstol, reltol) * g_scale
+                        return z, r, true, 1
+                    end
+                end
             end
         else
             for lam in (T(1.0e-12), T(1.0e-10), T(1.0e-8), T(1.0e-6))
                 dz, ok = _solve_normal_eq(H, g, d, lam, linsolve)
                 if ok
-                    z = z .+ dz
-                    _odil_eval_residual!(r, z, ctx)
-                    return z, r, true, 1
+                    z_trial = z .+ dz
+                    _odil_eval_residual!(r_trial, z_trial, ctx)
+                    cost_trial = T(0.5) * dot(r_trial, r_trial)
+                    if isfinite(cost_trial) && cost_trial <= cost
+                        z = z_trial
+                        r .= r_trial
+                        cost = cost_trial
+                        g = J' * r
+                        lin_iters = 1
+                        if norm(g, Inf) <= max(abstol, reltol) * g_scale
+                            return z, r, true, 1
+                        end
+                    end
+                    break
                 end
             end
         end
-        return z, r, false, 1
     end
     lambda = T(1.0e-6)
     nu = T(2)
-    iters = 0
+    iters = lin_iters
     converged = false
-    g_scale = max(one(T), norm(g, Inf))
 
     for iter in 1:maxiters
-        iters = iter
+        iters = lin_iters + iter
         g_inf = norm(g, Inf)
         if g_inf <= abstol * g_scale
             converged = true
             break
         end
-        dz, ok = if use_mf
+        dz, ok, step_tol_met = if use_mf
             cg_rtol = clamp(T(0.05) * (g_inf / g_scale), T(1.0e-5), T(1.0e-2))
             _solve_normal_eq_pcg!(
                 bufs, J, g, h_diag, d, lambda; rtol = cg_rtol, maxiters = cg_maxiters
             )
         else
-            _solve_normal_eq(H, g, d, lambda, linsolve)
+            step, step_ok = _solve_normal_eq(H, g, d, lambda, linsolve)
+            step, step_ok, true
         end
         if !ok
             lambda *= T(10)
             lambda > T(1.0e16) && break
             continue
         end
-        if norm(dz) <= reltol * (one(T) + norm(z))
+        if step_tol_met && norm(dz) <= reltol * (one(T) + norm(z))
             converged = true
             break
         end
@@ -239,14 +262,19 @@ function _solve_odil_lm(
             z = z_trial
             cost_prev = cost
             cost = cost_trial
-            r, J = _odil_eval_residual_and_jacobian!(r, z, ctx)
-            g = J' * r
-            if use_mf
-                _col_sq_norms!(h_diag, d, J)
+            if is_lin
+                r .= r_trial
+                g = J' * r
             else
-                H = J' * J
-                @inbounds for k in 1:ctx.n_unknowns
-                    d[k] = max(H[k, k], one(T))
+                r, J = _odil_eval_residual_and_jacobian!(r, z, ctx)
+                g = J' * r
+                if use_mf
+                    _col_sq_norms!(h_diag, d, J)
+                else
+                    H = J' * J
+                    @inbounds for k in 1:ctx.n_unknowns
+                        d[k] = max(H[k, k], one(T))
+                    end
                 end
             end
             t = T(2) * rho - one(T)

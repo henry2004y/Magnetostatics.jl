@@ -1005,7 +1005,7 @@ function _build_flux2d_ctx(
     )
     if toroidal_mode === :grid
         row = _append_smoothness_2d!(
-            lin_I, lin_J, lin_V, lin_rhs, row, xs, ys, offset_f, w_smooth, L_char, L_char
+            lin_I, lin_J, lin_V, lin_rhs, row, xs, ys, offset_f, w_smooth, L_char^2, L_char
         )
     end
 
@@ -1578,20 +1578,15 @@ function _odil_prepare(
         isfinite(init_sc) && init_sc > 0 ||
             throw(ArgumentError("initial_state flux_scale must be finite and positive"))
     end
-    psi_offset, psi_scale = if init_off !== nothing && init_sc !== nothing
-        T(init_off), T(init_sc)
-    elseif kinematic && init_flux === nothing
-        init_off === nothing ? zero(T) : T(init_off),
-            init_sc === nothing ? psi_char : T(init_sc)
+    pmin, pmax = extrema(psi_init)
+    span = (pmax - pmin) / T(2)
+    psi_offset = init_off !== nothing ? T(init_off) : (pmin + pmax) / T(2)
+    psi_scale = if init_sc !== nothing
+        T(init_sc)
+    elseif kinematic && span <= psi_char * T(1.0e-8)
+        psi_char
     else
-        pmin, pmax = extrema(psi_init)
-        off = init_off === nothing ? (pmin + pmax) / T(2) : T(init_off)
-        sc = if init_sc === nothing
-            max((pmax - pmin) / T(2), psi_char * T(1.0e-8)) * T(1.1)
-        else
-            T(init_sc)
-        end
-        off, sc
+        max(span, psi_char * T(1.0e-8)) * T(1.1)
     end
     ic0, jc0 = cld(n1_0, 2), cld(n2_0, 2)
     gauge_val = (psi_init[ic0, jc0] - psi_offset) / psi_scale

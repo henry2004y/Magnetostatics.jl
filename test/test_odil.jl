@@ -611,6 +611,7 @@ end
     )
     @test fit_a_fb.toroidal_mode === :F
     pt_p = SVector(0.2, 0.05, 0.0)
+    @test iszero(fit_p_pol(pt_p)[3])
     @test iszero(current_density(fit_p_pol, pt_p)[1])
     @test iszero(current_density(fit_p_pol, pt_p)[2])
     @test flux_function(fit_p_pol, (0.2, 0.05)) ≈ flux_function(fit_p_pol, pt_p)
@@ -787,6 +788,23 @@ end
     @test abs(tr(field_jacobian(fit_p, pt_p; h = 1.0e-5))) < 1.0e-9
     @test thermal_pressure(fit_p, pt_p) == 0.0
     @test all(isfinite, current_density(fit_p, pt_p))
+
+    # Constant kinematic warm-start keeps physical psi_scale (matches default fit)
+    fit_p_ws = solve(
+        ODILSolver(; levels = 2, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(
+                dom_p;
+                grid_size = (21, 13),
+                geometry = :planar,
+                frame = prob.frame,
+                origin = prob.origin,
+            ),
+            FieldObservations(pts_p, B_p);
+            initial_state = (x, y) -> 0.0,
+        ),
+    )
+    @test fit_p_ws(pt_p) ≈ fit_p(pt_p) rtol = 1.0e-8 atol = 1.0e-10
 end
 
 end # module test_odil

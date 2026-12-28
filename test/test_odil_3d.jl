@@ -9,6 +9,53 @@ using LinearSolve: UMFPACKFactorization
 
 point_matrix(points) = [p[k] for p in vec(collect(points)), k in 1:3]
 
+struct _TinyMFNonlinearCtx
+    n_res::Int
+    n_unknowns::Int
+end
+
+Magnetostatics._odil_use_matrix_free(::_TinyMFNonlinearCtx) = true
+Magnetostatics._odil_is_linear(::_TinyMFNonlinearCtx) = false
+
+function Magnetostatics._odil_eval_residual!(
+        r::Vector{Float64}, z::Vector{Float64}, ::_TinyMFNonlinearCtx
+    )
+    r[1] = z[1]^2 - 1.0
+    r[2] = z[2] - 0.5
+    return r
+end
+
+function Magnetostatics._odil_eval_residual_and_jacobian!(
+        r::Vector{Float64}, z::Vector{Float64}, ctx::_TinyMFNonlinearCtx
+    )
+    Magnetostatics._odil_eval_residual!(r, z, ctx)
+    return r, sparse([1, 2], [1, 2], [2.0 * z[1], 1.0], 2, 2)
+end
+
+struct _TinyLinearFallbackCtx
+    n_res::Int
+    n_unknowns::Int
+    A::SparseMatrixCSC{Float64, Int}
+    b::Vector{Float64}
+end
+
+Magnetostatics._odil_is_linear(::_TinyLinearFallbackCtx) = true
+
+function Magnetostatics._odil_eval_residual!(
+        r::Vector{Float64}, z::Vector{Float64}, ctx::_TinyLinearFallbackCtx
+    )
+    mul!(r, ctx.A, z)
+    r .-= ctx.b
+    return r
+end
+
+function Magnetostatics._odil_eval_residual_and_jacobian!(
+        r::Vector{Float64}, z::Vector{Float64}, ctx::_TinyLinearFallbackCtx
+    )
+    Magnetostatics._odil_eval_residual!(r, z, ctx)
+    return r, ctx.A
+end
+
 function rotation_matrix(axis::SVector{3, Float64}, angle::Float64)
     k = normalize(axis)
     c, s = cos(angle), sin(angle)
@@ -255,14 +302,22 @@ end
     )
     @test norm(point_matrix(fit_lu(p) for p in heldout) - exp_B) / norm(exp_B) < 0.02
 
-    # Matrix-free Jacobi-PCG path (> 2500 unknowns: 15^3 = 3375)
+    # Matrix-free Jacobi-PCG path (> 3000 unknowns: 15^3 = 3375)
     fit_pcg = solve(
-        ODILSolver(; levels = 2, pde_weight = 20.0, smoothness = 1.0e-6),
+        ODILSolver(;
+            levels = 2,
+            pde_weight = 20.0,
+            smoothness = 1.0e-6,
+            abstol = 1.0e-4,
+            reltol = 1.0e-4,
+            maxiters = 10,
+        ),
         ODILProblem(
             ScalarPotentialGrid3D(dom; grid_size = (15, 15, 15)), VacuumModel(), obs
         ),
     )
-    @test norm(point_matrix(fit_pcg(p) for p in heldout) - exp_B) / norm(exp_B) < 0.03
+    @test fit_pcg.diagnostics.converged
+    @test norm(point_matrix(fit_pcg(p) for p in heldout) - exp_B) / norm(exp_B) < 0.02
 end
 
 @testset "VectorPotentialGrid3D vacuum, kinematic, and force-free" begin
@@ -408,7 +463,14 @@ end
     @test norm(pred_chol - pred_lu) / norm(pred_lu) < 1.0e-8
 
     fit_pcg = solve(
-        ODILSolver(; levels = 2, pde_weight = 10.0, smoothness = 1.0e-5),
+        ODILSolver(;
+            levels = 2,
+            pde_weight = 10.0,
+            smoothness = 1.0e-5,
+            abstol = 1.0e-5,
+            reltol = 1.0e-5,
+            maxiters = 10,
+        ),
         ODILProblem(
             VectorPotentialGrid3D(dom; grid_size = (13, 13, 13)),
             VacuumModel(),
@@ -472,18 +534,114 @@ end
     )
     @test fit_vp_fn isa VectorPotentialField3D
 
-    # PCG defensive paths
+    # PCG 3-tuple (step, ok, reached_tol) and defensive paths
     J_id = sparse([1.0 0.0; 0.0 1.0])
     bufs = Magnetostatics._PCGBuffers{Float64}(2, 2)
     h_d = zeros(2)
     d = zeros(2)
     Magnetostatics._col_sq_norms!(h_d, d, J_id)
-    x0, ok0 = Magnetostatics._solve_normal_eq_pcg!(bufs, J_id, zeros(2), h_d, d, 1.0e-6)
-    @test ok0 && iszero(x0)
-    _, ok_bad = Magnetostatics._solve_normal_eq_pcg!(
+    x0, ok0, tol0 = Magnetostatics._solve_normal_eq_pcg!(bufs, J_id, zeros(2), h_d, d, 1.0e-6)
+    @test ok0 && tol0 && iszero(x0)
+    x_ok, ok_ok, tol_ok = Magnetostatics._solve_normal_eq_pcg!(
+        bufs, J_id, [-1.0, 2.0], h_d, d, 0.0
+    )
+    @test ok_ok && tol_ok && x_ok ≈ [1.0, -2.0]
+    _, ok_zero, tol_zero = Magnetostatics._solve_normal_eq_pcg!(
         bufs, sparse(Int[], Int[], Float64[], 2, 2), [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], 0.0
     )
-    @test !ok_bad
+    @test !ok_zero && !tol_zero
+    J_nan = sparse([1, 2], [1, 2], [NaN, 1.0], 2, 2)
+    _, ok_nan, tol_nan = Magnetostatics._solve_normal_eq_pcg!(
+        bufs, J_nan, [1.0, 1.0], [1.0, 1.0], [1.0, 1.0], 0.0
+    )
+    @test !ok_nan && !tol_nan
+    # Partial step when maxiters is exhausted before reaching rtol
+    J_ill = sparse([1.0 1.0; 0.0 1.0e-2])
+    h_ill = zeros(2)
+    d_ill = zeros(2)
+    Magnetostatics._col_sq_norms!(h_ill, d_ill, J_ill)
+    x_part, ok_part, tol_part = Magnetostatics._solve_normal_eq_pcg!(
+        bufs, J_ill, [1.0, 2.0], h_ill, d_ill, 0.0; rtol = 1.0e-12, maxiters = 1
+    )
+    @test ok_part && !tol_part && all(isfinite, x_part)
+    # Non-decreasing residual (maxiters = 0) reports failure
+    _, ok_fail, tol_fail = Magnetostatics._solve_normal_eq_pcg!(
+        bufs, J_id, [1.0, 1.0], h_d, d, 0.0; maxiters = 0
+    )
+    @test !ok_fail && !tol_fail
+
+    # Nonlinear matrix-free PCG inside _solve_odil_lm
+    z_nl, _, conv_nl, _ = Magnetostatics._solve_odil_lm(
+        [2.0, 0.0],
+        _TinyMFNonlinearCtx(2, 2);
+        maxiters = 30,
+        abstol = 1.0e-9,
+        reltol = 1.0e-9,
+    )
+    @test conv_nl
+    @test z_nl ≈ [1.0, 0.5] atol = 1.0e-7
+
+    # Linear fast path checks undamped gradient and falls through to LM refinement
+    A_wk = sparse([1, 2], [1, 2], [1.0, 1.0e-5], 2, 2)
+    z_lin, _, conv_lin, iters_lin = Magnetostatics._solve_odil_lm(
+        [0.0, 0.0],
+        _TinyLinearFallbackCtx(2, 2, A_wk, [1.0, 1.0e-5]);
+        maxiters = 20,
+        abstol = 1.0e-12,
+        reltol = 1.0e-12,
+    )
+    @test z_lin ≈ [1.0, 1.0] atol = 0.02
+    @test iters_lin > 1
+
+    # 2-arg vector observation constructor (covers ODILProblem vector forwarding)
+    fit_vec2 = solve(
+        ODILSolver(; levels = 1),
+        ODILProblem(
+            VectorPotentialGrid3D(dom; grid_size = (5, 5, 5)),
+            [FieldObservations(pts, B_dip)],
+        ),
+    )
+    @test fit_vec2 isa VectorPotentialField3D
+
+    # Normalization scale-invariance for ScalarPotentialGrid3D and VectorPotentialGrid3D
+    pt_chk = SVector(0.11, -0.17, 0.23)
+    sp_def = solve(
+        ODILSolver(; levels = 1, pde_weight = 15.0, smoothness = 1.0e-5),
+        ODILProblem(
+            ScalarPotentialGrid3D(dom; grid_size = (7, 7, 7)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip),
+        ),
+    )
+    sp_sc = solve(
+        ODILSolver(; levels = 1, pde_weight = 15.0, smoothness = 1.0e-5),
+        ODILProblem(
+            ScalarPotentialGrid3D(dom; grid_size = (7, 7, 7)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip);
+            initial_state = (; potential_scale = 100.0),
+        ),
+    )
+    @test sp_sc(pt_chk) ≈ sp_def(pt_chk) rtol = 1.0e-5
+
+    vp_def = solve(
+        ODILSolver(; levels = 1, pde_weight = 10.0, smoothness = 1.0e-5),
+        ODILProblem(
+            VectorPotentialGrid3D(dom; grid_size = (6, 6, 6)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip),
+        ),
+    )
+    vp_sc = solve(
+        ODILSolver(; levels = 1, pde_weight = 10.0, smoothness = 1.0e-5),
+        ODILProblem(
+            VectorPotentialGrid3D(dom; grid_size = (6, 6, 6)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip);
+            initial_state = (; scale = 100.0),
+        ),
+    )
+    @test vp_sc(pt_chk) ≈ vp_def(pt_chk) rtol = 1.0e-6
 
     # Input validation
     @test_throws ArgumentError ScalarPotentialGrid3D((0.0, 1.0, 0.0, 1.0))
@@ -530,10 +688,28 @@ end
     @test_throws ArgumentError solve(
         ODILSolver(),
         ODILProblem(
+            ScalarPotentialGrid3D(dom; grid_size = (5, 5, 5)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip);
+            initial_state = (; potential_offset = NaN),
+        ),
+    )
+    @test_throws ArgumentError solve(
+        ODILSolver(),
+        ODILProblem(
             VectorPotentialGrid3D(dom; grid_size = (5, 5, 5)),
             VacuumModel(),
             FieldObservations(pts, B_dip);
             initial_state = (; scale = -1.0),
+        ),
+    )
+    @test_throws ArgumentError solve(
+        ODILSolver(),
+        ODILProblem(
+            VectorPotentialGrid3D(dom; grid_size = (5, 5, 5)),
+            VacuumModel(),
+            FieldObservations(pts, B_dip);
+            initial_state = (; vector_potential = zeros(2, 5, 5, 5)),
         ),
     )
 end

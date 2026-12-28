@@ -713,7 +713,10 @@ function _odil_build_level_ctx(
     w_gauge = scales.scale_ratio * sqrt(n_obs_f)
 
     L_char = cbrt((dom[2] - dom[1]) * (dom[4] - dom[3]) * (dom[6] - dom[5]))
-    row = _append_smoothness_3d!(I, J, V, rhs, row, xs, ys, zs, 0, w_smooth, L_char)
+    phi_norm = phi_scale / (scales.B0 * scales.L0)
+    row = _append_smoothness_3d!(
+        I, J, V, rhs, row, xs, ys, zs, 0, w_smooth * phi_norm, L_char
+    )
 
     row += 1
     push!(I, row)
@@ -1267,9 +1270,11 @@ function _build_vec3d_ctx(
     w_pin = scales.scale_ratio * sqrt(n_obs_f)
 
     L_char = cbrt((dom[2] - dom[1]) * (dom[4] - dom[3]) * (dom[6] - dom[5]))
+    B_fac = A_scale / scales.B0
+    a_norm = B_fac / scales.L0
     for c in 0:2
         row = _append_smoothness_3d!(
-            I, J, V, rhs, row, xs, ys, zs, c * n_nodes, w_smooth, L_char
+            I, J, V, rhs, row, xs, ys, zs, c * n_nodes, w_smooth * a_norm, L_char
         )
     end
 
@@ -1281,11 +1286,11 @@ function _build_vec3d_ctx(
         push!(rhs, w_pin * scales.gauge_val[c])
     end
 
-    # Interior Coulomb gauge: L0 * (∇ · A) = 0
+    # Interior Coulomb gauge: (A_scale / B0) * (∇ · A_norm) = 0
     row_gauge_start = row + 1
-    inv_2hx = T(0.5) * inv(step(xs)) * scales.L0
-    inv_2hy = T(0.5) * inv(step(ys)) * scales.L0
-    inv_2hz = T(0.5) * inv(step(zs)) * scales.L0
+    inv_2hx = T(0.5) * inv(step(xs)) * B_fac
+    inv_2hy = T(0.5) * inv(step(ys)) * B_fac
+    inv_2hz = T(0.5) * inv(step(zs)) * B_fac
     gx = w_gauge_pde * inv_2hx
     gy = w_gauge_pde * inv_2hy
     gz = w_gauge_pde * inv_2hz
