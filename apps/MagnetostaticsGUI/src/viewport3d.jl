@@ -201,10 +201,14 @@ end
 
 @inline function _plasma_color(t::Float64)::ColorRGBA
     tc = clamp(t, 0.0, 1.0)
-    rv = round(UInt8, clamp(255.0 * (0.05 + 1.45 * tc - 0.50 * tc * tc), 0.0, 255.0))
-    gv = round(UInt8, clamp(255.0 * (0.03 + 0.15 * tc + 0.80 * tc * tc), 0.0, 255.0))
-    bv = round(UInt8, clamp(255.0 * (0.55 + 0.45 * sin(Float64(pi) * tc) - 0.4 * tc),
-        0.0, 255.0))
+    rv = round(UInt8, clamp(255.0 * (0.05 + 1.45 * tc - 0.5 * tc * tc), 0.0, 255.0))
+    gv = round(UInt8, clamp(255.0 * (0.03 + 0.15 * tc + 0.8 * tc * tc), 0.0, 255.0))
+    bv = round(
+        UInt8, clamp(
+            255.0 * (0.55 + 0.45 * sin(Float64(pi) * tc) - 0.4 * tc),
+            0.0, 255.0
+        )
+    )
     return rgba(rv, gv, bv, UInt8(230))
 end
 
@@ -228,17 +232,23 @@ function draw_viewport3d!(
     sc_col = rgba(56, 189, 248, 120)
     if slice_plane == SLICE_PLANE_XY
         zf = scene.bmin.z + f * (scene.bmax.z - scene.bmin.z)
-        _draw_box3d!(list, p, Vec3(scene.bmin.x, scene.bmin.y, zf),
-            Vec3(scene.bmax.x, scene.bmax.y, zf), sc_col, 1.2f0)
+        _draw_box3d!(
+            list, p, Vec3(scene.bmin.x, scene.bmin.y, zf),
+            Vec3(scene.bmax.x, scene.bmax.y, zf), sc_col, 1.2f0
+        )
     elseif slice_plane == SLICE_PLANE_XZ || slice_plane == SLICE_PLANE_RZ
         yf = slice_plane == SLICE_PLANE_RZ ? 0.0 :
             scene.bmin.y + f * (scene.bmax.y - scene.bmin.y)
-        _draw_box3d!(list, p, Vec3(scene.bmin.x, yf, scene.bmin.z),
-            Vec3(scene.bmax.x, yf, scene.bmax.z), sc_col, 1.2f0)
+        _draw_box3d!(
+            list, p, Vec3(scene.bmin.x, yf, scene.bmin.z),
+            Vec3(scene.bmax.x, yf, scene.bmax.z), sc_col, 1.2f0
+        )
     else
         xf = scene.bmin.x + f * (scene.bmax.x - scene.bmin.x)
-        _draw_box3d!(list, p, Vec3(xf, scene.bmin.y, scene.bmin.z),
-            Vec3(xf, scene.bmax.y, scene.bmax.z), sc_col, 1.2f0)
+        _draw_box3d!(
+            list, p, Vec3(xf, scene.bmin.y, scene.bmin.z),
+            Vec3(xf, scene.bmax.y, scene.bmax.z), sc_col, 1.2f0
+        )
     end
 
     if show_roi
@@ -261,8 +271,10 @@ function draw_viewport3d!(
             t = (log10(max(fl.bmags[i], 1.0e-12)) - lb_min) / lb_span
             x1, y1 = _proj(p, fl.xs[i], fl.ys[i], fl.zs[i])
             x2, y2 = _proj(p, fl.xs[i + 1], fl.ys[i + 1], fl.zs[i + 1])
-            draw!(list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
-                Stroke(_plasma_color(t), 1.45f0))
+            draw!(
+                list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
+                Stroke(_plasma_color(t), 1.45f0)
+            )
         end
     end
 
@@ -285,18 +297,42 @@ function draw_viewport3d!(
 
     ox = r.x + 36.0f0
     oy = r.y + r.h - 36.0f0
-    draw!(list, Circle(ox, oy, 26.0f0), Fill(light ? rgba(255, 255, 255, 190) :
-        rgba(15, 23, 42, 180)))
+    draw!(
+        list, Circle(ox, oy, 26.0f0), Fill(
+            light ? rgba(255, 255, 255, 190) :
+                rgba(15, 23, 42, 180)
+        )
+    )
     draw!(list, Circle(ox, oy, 26.0f0), Stroke(bdr, 1.0f0))
     rt, up, _ = _cam_basis(cam.az, cam.el)
-    draw!(list, Line(Strata.Vec2(ox, oy), Strata.Vec2(ox + 20.0f0 * rt[1],
-        oy - 20.0f0 * up[1])), Stroke(rgba(239, 68, 68), 2.0f0))
-    draw!(list, Line(Strata.Vec2(ox, oy), Strata.Vec2(ox + 20.0f0 * rt[2],
-        oy - 20.0f0 * up[2])), Stroke(rgba(34, 197, 94), 2.0f0))
-    draw!(list, Line(Strata.Vec2(ox, oy), Strata.Vec2(ox + 20.0f0 * rt[3],
-        oy - 20.0f0 * up[3])), Stroke(rgba(59, 130, 246), 2.0f0))
+    draw!(
+        list, Line(
+            Strata.Vec2(ox, oy), Strata.Vec2(
+                ox + 20.0f0 * rt[1],
+                oy - 20.0f0 * up[1]
+            )
+        ), Stroke(rgba(239, 68, 68), 2.0f0)
+    )
+    draw!(
+        list, Line(
+            Strata.Vec2(ox, oy), Strata.Vec2(
+                ox + 20.0f0 * rt[2],
+                oy - 20.0f0 * up[2]
+            )
+        ), Stroke(rgba(34, 197, 94), 2.0f0)
+    )
+    draw!(
+        list, Line(
+            Strata.Vec2(ox, oy), Strata.Vec2(
+                ox + 20.0f0 * rt[3],
+                oy - 20.0f0 * up[3]
+            )
+        ), Stroke(rgba(59, 130, 246), 2.0f0)
+    )
     txt_c = light ? rgba(30, 41, 59) : rgba(203, 213, 225)
-    draw_sdf_text!(list, ui.atlas, r.x + 10.0f0, r.y + 8.0f0,
-        "3D Viewport · Drag to orbit · Scroll to zoom", 12.0f0, txt_c)
+    draw_sdf_text!(
+        list, ui.atlas, r.x + 10.0f0, r.y + 8.0f0,
+        "3D Viewport · Drag to orbit · Scroll to zoom", 12.0f0, txt_c
+    )
     return nothing
 end

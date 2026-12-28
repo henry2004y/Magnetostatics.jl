@@ -44,8 +44,8 @@ function build_figure(
         i_pf_ka::Float64, i_ef_ka::Float64, i_p_ka::Float64, b_guide::Float64,
     )::WasmMakie.Figure
     flare = FLARECoils(;
-        R_pf = 0.75, z_pf = 0.40, I_pf = i_pf_ka * 1.0e3,
-        R_ef = 1.30, z_ef = 0.70, I_ef = i_ef_ka * 1.0e3,
+        R_pf = 0.75, z_pf = 0.4, I_pf = i_pf_ka * 1.0e3,
+        R_ef = 1.3, z_ef = 0.7, I_ef = i_ef_ka * 1.0e3,
         R_p = 0.75, I_p = i_p_ka * 1.0e3, B_guide = b_guide,
     )
 
@@ -74,10 +74,10 @@ function build_figure(
     plot_contours_2d!(ax1, rs, zs, psi, levels; color = :steelblue, linewidth = 1.1)
 
     WasmMakie.scatter!(
-        ax1, Float64[0.75, 0.75], Float64[0.40, -0.40]; color = :crimson, markersize = 10,
+        ax1, Float64[0.75, 0.75], Float64[0.4, -0.4]; color = :crimson, markersize = 10,
     )
     WasmMakie.scatter!(
-        ax1, Float64[1.30, 1.30], Float64[0.70, -0.70]; color = :navy, markersize = 10,
+        ax1, Float64[1.3, 1.3], Float64[0.7, -0.7]; color = :navy, markersize = 10,
     )
 
     res = locate_poloidal_critical_point(

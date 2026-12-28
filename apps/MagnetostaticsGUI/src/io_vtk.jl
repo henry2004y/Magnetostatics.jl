@@ -39,14 +39,14 @@ function write_field_vti(
         println(
             io,
             "  <ImageData WholeExtent=\"$ext\" Origin=\"$ox $oy $oz\" " *
-            "Spacing=\"$dx $dy $dz\">",
+                "Spacing=\"$dx $dy $dz\">",
         )
         println(io, "    <Piece Extent=\"$ext\">")
         println(io, "      <PointData Vectors=\"B\">")
         println(
             io,
             "        <DataArray type=\"Float64\" Name=\"B\" NumberOfComponents=\"3\" " *
-            "format=\"ascii\">",
+                "format=\"ascii\">",
         )
         for k in 0:(nz - 1)
             z = oz + k * dz
@@ -162,7 +162,7 @@ function write_geometry_vtp(
         println(
             io,
             "        <DataArray type=\"Float64\" Name=\"Points\" " *
-            "NumberOfComponents=\"3\" format=\"ascii\">",
+                "NumberOfComponents=\"3\" format=\"ascii\">",
         )
         for i in 1:npts
             println(io, "          ", px[i], " ", py[i], " ", pz[i])

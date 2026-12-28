@@ -347,10 +347,14 @@ function _create_archive(output_dir::String, bundle_name::String)::String
             dst_app = joinpath(stage, "$(APP_DISPLAY_NAME).app")
             run(`cp -a $src_app $dst_app`)
             symlink("/Applications", joinpath(stage, "Applications"))
-            run(Cmd([
-                "hdiutil", "create", "-volname", APP_DISPLAY_NAME,
-                "-srcfolder", stage, "-ov", "-format", "UDZO", ap,
-            ]))
+            run(
+                Cmd(
+                    [
+                        "hdiutil", "create", "-volname", APP_DISPLAY_NAME,
+                        "-srcfolder", stage, "-ov", "-format", "UDZO", ap,
+                    ]
+                )
+            )
         end
         return ap
     else

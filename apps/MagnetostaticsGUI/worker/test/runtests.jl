@@ -3,18 +3,26 @@ using Strata
 using Test
 
 function _send_task!(host::Strata.ShmBridge, task_id::Int32; grid_n::Int64 = Int64(10))
-    Strata.shm_send_cmd!(host, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_TASK, arg_i64 = Int64(task_id),
-    ))
-    Strata.shm_send_cmd!(host, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_GRID_N, arg_i64 = grid_n,
-    ))
-    Strata.shm_send_cmd!(host, Strata.ShmCommand(
-        Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_NOISE, arg_f64 = 0.0,
-    ))
-    Strata.shm_send_cmd!(host, Strata.ShmCommand(
-        Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
-    ))
+    Strata.shm_send_cmd!(
+        host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_TASK, arg_i64 = Int64(task_id),
+        )
+    )
+    Strata.shm_send_cmd!(
+        host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_GRID_N, arg_i64 = grid_n,
+        )
+    )
+    Strata.shm_send_cmd!(
+        host, Strata.ShmCommand(
+            Strata.SHM_CMD_SET_PARAM; param_id = WPARAM_NOISE, arg_f64 = 0.0,
+        )
+    )
+    Strata.shm_send_cmd!(
+        host, Strata.ShmCommand(
+            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+        )
+    )
     return nothing
 end
 
@@ -60,17 +68,21 @@ end
         # Partial SET_PARAM without WACT_SOLVE must not mutate active task_id
         st2 = WorkerEngineState()
         _send_task!(host, WORKER_TASK_RECON_GSR; grid_n = Int64(10))
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_VIEW_MODE,
-            arg_i64 = Int64(WORKER_VIEW_SIGMA),
-        ))
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_VIEW_MODE,
+                arg_i64 = Int64(WORKER_VIEW_SIGMA),
+            )
+        )
         # Trailing partial task change with no WACT_SOLVE
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_TASK,
-            arg_i64 = Int64(WORKER_TASK_FFT),
-        ))
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_TASK,
+                arg_i64 = Int64(WORKER_TASK_FFT),
+            )
+        )
         @test worker_handle_step!(st2, worker)
         @test st2.task_id == WORKER_TASK_RECON_GSR
         @test Strata.shm_acquire!(host)
@@ -79,19 +91,25 @@ end
         @test Strata.shm_reader_table_cell(host, 8, 2) == "Reconstructed |B|"
 
         # GSR flux view publishes Max |A| and Flux |A| with zero WSCAL_MAX_SIGMA
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_TASK,
-            arg_i64 = Int64(WORKER_TASK_RECON_GSR),
-        ))
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_VIEW_MODE,
-            arg_i64 = Int64(WORKER_VIEW_SIGMA),
-        ))
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
-        ))
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_TASK,
+                arg_i64 = Int64(WORKER_TASK_RECON_GSR),
+            )
+        )
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_VIEW_MODE,
+                arg_i64 = Int64(WORKER_VIEW_SIGMA),
+            )
+        )
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+            )
+        )
         @test worker_handle_step!(st2, worker)
         @test Strata.shm_acquire!(host)
         sc_gsr = Strata.shm_reader_scalars(host)
@@ -99,19 +117,25 @@ end
         @test Strata.shm_reader_table_cell(host, 8, 2) == "Flux |A|"
 
         # FFT normalizes unsupported uncertainty view to WORKER_VIEW_RECON
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_TASK,
-            arg_i64 = Int64(WORKER_TASK_FFT),
-        ))
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_SET_PARAM;
-            param_id = WPARAM_VIEW_MODE,
-            arg_i64 = Int64(WORKER_VIEW_SIGMA),
-        ))
-        Strata.shm_send_cmd!(host, Strata.ShmCommand(
-            Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
-        ))
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_TASK,
+                arg_i64 = Int64(WORKER_TASK_FFT),
+            )
+        )
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_SET_PARAM;
+                param_id = WPARAM_VIEW_MODE,
+                arg_i64 = Int64(WORKER_VIEW_SIGMA),
+            )
+        )
+        Strata.shm_send_cmd!(
+            host, Strata.ShmCommand(
+                Strata.SHM_CMD_ACTION; arg_i64 = WACT_SOLVE,
+            )
+        )
         @test worker_handle_step!(st2, worker)
         @test Strata.shm_acquire!(host)
         sc_fft = Strata.shm_reader_scalars(host)
@@ -132,7 +156,7 @@ end
     @testset "Cross-process OS ShmBridge smoke" begin
         mktempdir() do tmp
             shm_name = "/mgt_" * string(getpid()) * "_" *
-                string(time_ns() & 0xfff, base = 16)
+                string(time_ns() & 0x0fff, base = 16)
             host = Strata.shm_create(shm_name, mg_shm_spec())
             worker_dir = normpath(joinpath(@__DIR__, ".."))
             script_path = joinpath(worker_dir, "run_worker.jl")

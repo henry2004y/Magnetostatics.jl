@@ -150,7 +150,7 @@ using Test
             @test length(scene2.sources) == length(app.scene.sources)
             @test MagnetostaticsGUI.vnorm(
                 eval_b(scene2, Vec3(0.75, 0.0, 0.1)) -
-                eval_b(app.scene, Vec3(0.75, 0.0, 0.1))
+                    eval_b(app.scene, Vec3(0.75, 0.0, 0.1))
             ) < 1.0e-12
 
             # Empty sources array clears destination sources
@@ -274,10 +274,10 @@ using Test
 
         # Legend label tracks task uncertainty support rather than raw view_mode
         for (tid, vid, expected_lbl) in (
-            (WORKER_TASK_RECON_AXI, WORKER_VIEW_SIGMA, "σ|B| [T]"),
-            (WORKER_TASK_FFT, WORKER_VIEW_SIGMA, "True / Ref [T]"),
-            (WORKER_TASK_CONDUCTING_SPHERE, WORKER_VIEW_SIGMA, "Incident |B_inc| [T]"),
-        )
+                (WORKER_TASK_RECON_AXI, WORKER_VIEW_SIGMA, "σ|B| [T]"),
+                (WORKER_TASK_FFT, WORKER_VIEW_SIGMA, "True / Ref [T]"),
+                (WORKER_TASK_CONDUCTING_SPHERE, WORKER_VIEW_SIGMA, "Incident |B_inc| [T]"),
+            )
             sc = Strata.shm_writer_scalars(wb)
             sc[1] = Float64(tid)
             sc[13] = Float64(vid)
@@ -380,11 +380,13 @@ using Test
             is_err, res = dispatch_agent_tool!(
                 app, "evaluate_field",
                 MagnetostaticsGUI.j_obj(
-                    "point" => MagnetostaticsGUI.j_arr(MagnetostaticsGUI.JsonVal[
-                        MagnetostaticsGUI.j_num(0.0),
-                        MagnetostaticsGUI.j_num(0.0),
-                        MagnetostaticsGUI.j_num(0.0),
-                    ]),
+                    "point" => MagnetostaticsGUI.j_arr(
+                        MagnetostaticsGUI.JsonVal[
+                            MagnetostaticsGUI.j_num(0.0),
+                            MagnetostaticsGUI.j_num(0.0),
+                            MagnetostaticsGUI.j_num(0.0),
+                        ]
+                    ),
                 ),
             )
             @test !is_err && occursin("0.02", res.arr[1].obj_vals[2].s)
@@ -454,22 +456,22 @@ using Test
                 body = "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}"
                 r_401 = _raw_http(
                     "POST /mcp HTTP/1.1\r\nHost: $hp\r\n" *
-                    "Content-Length: $(ncodeunits(body))" *
-                    "\r\nConnection: close\r\n\r\n$body",
+                        "Content-Length: $(ncodeunits(body))" *
+                        "\r\nConnection: close\r\n\r\n$body",
                 )
                 @test occursin("401 Unauthorized", r_401)
 
                 r_403 = _raw_http(
                     "POST /mcp HTTP/1.1\r\nHost: evil.example\r\n" *
-                    "Authorization: Bearer $tok\r\nContent-Length: $(ncodeunits(body))" *
-                    "\r\nConnection: close\r\n\r\n$body",
+                        "Authorization: Bearer $tok\r\nContent-Length: $(ncodeunits(body))" *
+                        "\r\nConnection: close\r\n\r\n$body",
                 )
                 @test occursin("403 Forbidden", r_403)
 
                 r_200 = _raw_http(
                     "POST /mcp HTTP/1.1\r\nHost: $hp\r\n" *
-                    "Authorization: Bearer $tok\r\nContent-Length: $(ncodeunits(body))" *
-                    "\r\nConnection: close\r\n\r\n$body",
+                        "Authorization: Bearer $tok\r\nContent-Length: $(ncodeunits(body))" *
+                        "\r\nConnection: close\r\n\r\n$body",
                 )
                 @test occursin("200 OK", r_200) && occursin("\"result\"", r_200)
             finally
@@ -496,11 +498,13 @@ using Test
             mtok = "mocktoken12345678"
             write(
                 joinpath(tp_live, "agent.json"),
-                MagnetostaticsGUI.json_string(MagnetostaticsGUI.j_obj(
-                    "port" => MagnetostaticsGUI.j_int(Int64(mport)),
-                    "require_auth" => MagnetostaticsGUI.j_bool(true),
-                    "token" => MagnetostaticsGUI.j_str(mtok),
-                )),
+                MagnetostaticsGUI.json_string(
+                    MagnetostaticsGUI.j_obj(
+                        "port" => MagnetostaticsGUI.j_int(Int64(mport)),
+                        "require_auth" => MagnetostaticsGUI.j_bool(true),
+                        "token" => MagnetostaticsGUI.j_str(mtok),
+                    )
+                ),
             )
             got_req = Ref("")
             srv_task = @async begin
@@ -597,11 +601,13 @@ using Test
             err_ev, res_ev = dispatch_agent_tool!(
                 app_sol, "evaluate_field",
                 MagnetostaticsGUI.j_obj(
-                    "point" => MagnetostaticsGUI.j_arr(MagnetostaticsGUI.JsonVal[
-                        MagnetostaticsGUI.j_num(2.3),
-                        MagnetostaticsGUI.j_num(0.0),
-                        MagnetostaticsGUI.j_num(0.0),
-                    ]),
+                    "point" => MagnetostaticsGUI.j_arr(
+                        MagnetostaticsGUI.JsonVal[
+                            MagnetostaticsGUI.j_num(2.3),
+                            MagnetostaticsGUI.j_num(0.0),
+                            MagnetostaticsGUI.j_num(0.0),
+                        ]
+                    ),
                 ),
             )
             @test !err_ev
@@ -623,10 +629,12 @@ using Test
             eport = Strata.io_local_port(mock_err)
             write(
                 joinpath(tp_err, "agent.json"),
-                MagnetostaticsGUI.json_string(MagnetostaticsGUI.j_obj(
-                    "port" => MagnetostaticsGUI.j_int(Int64(eport)),
-                    "require_auth" => MagnetostaticsGUI.j_bool(false),
-                )),
+                MagnetostaticsGUI.json_string(
+                    MagnetostaticsGUI.j_obj(
+                        "port" => MagnetostaticsGUI.j_int(Int64(eport)),
+                        "require_auth" => MagnetostaticsGUI.j_bool(false),
+                    )
+                ),
             )
             err_task = @async begin
                 t0 = time()
@@ -674,11 +682,13 @@ using Test
             dead_pid = Int32(99999999)
             write(
                 joinpath(dead_dir, "agent.json"),
-                MagnetostaticsGUI.json_string(MagnetostaticsGUI.j_obj(
-                    "pid" => MagnetostaticsGUI.j_int(Int64(dead_pid)),
-                    "port" => MagnetostaticsGUI.j_int(47321),
-                    "require_auth" => MagnetostaticsGUI.j_bool(false),
-                )),
+                MagnetostaticsGUI.json_string(
+                    MagnetostaticsGUI.j_obj(
+                        "pid" => MagnetostaticsGUI.j_int(Int64(dead_pid)),
+                        "port" => MagnetostaticsGUI.j_int(47321),
+                        "require_auth" => MagnetostaticsGUI.j_bool(false),
+                    )
+                ),
             )
             found_dead, _, _ = MagnetostaticsGUI._read_live_agent_discovery(dead_dir)
             if !Strata._shm_pid_alive(dead_pid)
@@ -733,10 +743,12 @@ using Test
             nb_port = Strata.io_local_port(mock_nb)
             write(
                 joinpath(tp_nb, "agent.json"),
-                MagnetostaticsGUI.json_string(MagnetostaticsGUI.j_obj(
-                    "port" => MagnetostaticsGUI.j_int(Int64(nb_port)),
-                    "require_auth" => MagnetostaticsGUI.j_bool(false),
-                )),
+                MagnetostaticsGUI.json_string(
+                    MagnetostaticsGUI.j_obj(
+                        "port" => MagnetostaticsGUI.j_int(Int64(nb_port)),
+                        "require_auth" => MagnetostaticsGUI.j_bool(false),
+                    )
+                ),
             )
             nb_task = @async begin
                 t0 = time()
@@ -814,8 +826,10 @@ using Test
                     "Content-Length: $(ncodeunits(b2))\r\n" *
                     "Connection: close\r\n\r\n$b2"
                 cli = Strata.IOPollEndpoint(; rx_capacity = 65536)
-                @test Strata.io_open_tcp!(cli, "127.0.0.1", app.mcp.port;
-                    timeout_ms = Int32(1000))
+                @test Strata.io_open_tcp!(
+                    cli, "127.0.0.1", app.mcp.port;
+                    timeout_ms = Int32(1000)
+                )
                 rb = Vector{UInt8}(codeunits(req_all))
                 Strata.io_send_tcp(cli, rb, 0, length(rb))
                 resp_buf = UInt8[]

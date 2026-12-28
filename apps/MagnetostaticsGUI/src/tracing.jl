@@ -331,12 +331,18 @@ function sample_slice!(
             elseif qty == SLICE_QTY_BZ
                 b.z
             elseif qty == SLICE_QTY_GRADB
-                gx = (vnorm(eval_b(scene, pos + Vec3(h_grad, 0.0, 0.0))) -
-                    vnorm(eval_b(scene, pos - Vec3(h_grad, 0.0, 0.0)))) / (2.0 * h_grad)
-                gy = (vnorm(eval_b(scene, pos + Vec3(0.0, h_grad, 0.0))) -
-                    vnorm(eval_b(scene, pos - Vec3(0.0, h_grad, 0.0)))) / (2.0 * h_grad)
-                gz = (vnorm(eval_b(scene, pos + Vec3(0.0, 0.0, h_grad))) -
-                    vnorm(eval_b(scene, pos - Vec3(0.0, 0.0, h_grad)))) / (2.0 * h_grad)
+                gx = (
+                    vnorm(eval_b(scene, pos + Vec3(h_grad, 0.0, 0.0))) -
+                        vnorm(eval_b(scene, pos - Vec3(h_grad, 0.0, 0.0)))
+                ) / (2.0 * h_grad)
+                gy = (
+                    vnorm(eval_b(scene, pos + Vec3(0.0, h_grad, 0.0))) -
+                        vnorm(eval_b(scene, pos - Vec3(0.0, h_grad, 0.0)))
+                ) / (2.0 * h_grad)
+                gz = (
+                    vnorm(eval_b(scene, pos + Vec3(0.0, 0.0, h_grad))) -
+                        vnorm(eval_b(scene, pos - Vec3(0.0, 0.0, h_grad)))
+                ) / (2.0 * h_grad)
                 sqrt(gx * gx + gy * gy + gz * gz)
             else
                 psi_val
@@ -401,12 +407,18 @@ end
 
 function _field_jac_3d(scene::TopologyScene, r::Vec3, h::Float64)::SMatrix{3, 3, Float64, 9}
     inv2h = inv(2.0 * h)
-    c1 = to_sv3(eval_b(scene, r + Vec3(h, 0.0, 0.0)) -
-        eval_b(scene, r - Vec3(h, 0.0, 0.0))) * inv2h
-    c2 = to_sv3(eval_b(scene, r + Vec3(0.0, h, 0.0)) -
-        eval_b(scene, r - Vec3(0.0, h, 0.0))) * inv2h
-    c3 = to_sv3(eval_b(scene, r + Vec3(0.0, 0.0, h)) -
-        eval_b(scene, r - Vec3(0.0, 0.0, h))) * inv2h
+    c1 = to_sv3(
+        eval_b(scene, r + Vec3(h, 0.0, 0.0)) -
+            eval_b(scene, r - Vec3(h, 0.0, 0.0))
+    ) * inv2h
+    c2 = to_sv3(
+        eval_b(scene, r + Vec3(0.0, h, 0.0)) -
+            eval_b(scene, r - Vec3(0.0, h, 0.0))
+    ) * inv2h
+    c3 = to_sv3(
+        eval_b(scene, r + Vec3(0.0, 0.0, h)) -
+            eval_b(scene, r - Vec3(0.0, 0.0, h))
+    ) * inv2h
     return hcat(c1, c2, c3)
 end
 
@@ -491,8 +503,10 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
         bRm = eval_b(scene, Vec3(R - h, 0.0, Z))
         bZp = eval_b(scene, Vec3(R, 0.0, Z + h))
         bZm = eval_b(scene, Vec3(R, 0.0, Z - h))
-        (isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
-            isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)) ||
+        (
+            isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
+                isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)
+        ) ||
             return R, Z, res, :degenerate
         j11 = (bRp.x - bRm.x) * inv2h
         j21 = (bRp.z - bRm.z) * inv2h
@@ -525,8 +539,10 @@ function _locate_poloidal_crit(scene::TopologyScene, R0::Float64, Z0::Float64, h
     bRm = eval_b(scene, Vec3(R - h, 0.0, Z))
     bZp = eval_b(scene, Vec3(R, 0.0, Z + h))
     bZm = eval_b(scene, Vec3(R, 0.0, Z - h))
-    (isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
-        isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)) ||
+    (
+        isfinite(bRp.x) && isfinite(bRp.z) && isfinite(bRm.x) && isfinite(bRm.z) &&
+            isfinite(bZp.x) && isfinite(bZp.z) && isfinite(bZm.x) && isfinite(bZm.z)
+    ) ||
         return R, Z, res, :degenerate
     j11 = (bRp.x - bRm.x) * inv2h
     j21 = (bRp.z - bRm.z) * inv2h
@@ -592,8 +608,10 @@ function compute_cut_and_metrics!(
     resize!(cut.coords, n)
     resize!(cut.bmag_mt, n)
     resize!(cut.bz_mt, n)
-    has_axi = any(s -> s.enabled && (s.kind == SRC_FLARE || s.kind == SRC_SOLOVEV),
-        scene.sources)
+    has_axi = any(
+        s -> s.enabled && (s.kind == SRC_FLARE || s.kind == SRC_SOLOVEV),
+        scene.sources
+    )
     b_min = Inf
     b_max = 0.0
     if has_axi

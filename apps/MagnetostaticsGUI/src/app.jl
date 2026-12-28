@@ -337,31 +337,43 @@ function _render_sources_tab!(ui::UIContext, app::AppState)::Nothing
     end
 
     r_max = s.kind == SRC_SOLOVEV ? 3.5f0 : 2.5f0
-    nr = ui_slider!(ui, widget_id("ms_s_rad"), "Radius / L [m]", Float32(s.radius),
-        0.05f0, r_max)
+    nr = ui_slider!(
+        ui, widget_id("ms_s_rad"), "Radius / L [m]", Float32(s.radius),
+        0.05f0, r_max
+    )
     if abs(nr - Float32(s.radius)) > 1.0f-4
         s.radius = Float64(nr)
         app.dirty = true
     end
-    nsep = ui_slider!(ui, widget_id("ms_s_sep"), "Sep / Len / κ", Float32(s.sep_or_len),
-        0.0f0, 3.5f0)
+    nsep = ui_slider!(
+        ui, widget_id("ms_s_sep"), "Sep / Len / κ", Float32(s.sep_or_len),
+        0.0f0, 3.5f0
+    )
     if abs(nsep - Float32(s.sep_or_len)) > 1.0f-4
         s.sep_or_len = Float64(nsep)
         app.dirty = true
     end
     i_hi = s.kind == SRC_FLARE ? 80.0f3 :
-        (s.kind == SRC_DIPOLE ? 30.0f3 :
-        (s.kind == SRC_UNIFORM || s.kind == SRC_HARRIS || s.kind == SRC_FADEEV ?
-        0.05f0 : (s.kind == SRC_SOLOVEV ? 5.0f0 : 5.0f3)))
+        (
+            s.kind == SRC_DIPOLE ? 30.0f3 :
+            (
+                s.kind == SRC_UNIFORM || s.kind == SRC_HARRIS || s.kind == SRC_FADEEV ?
+                0.05f0 : (s.kind == SRC_SOLOVEV ? 5.0f0 : 5.0f3)
+            )
+        )
     i_lo = -i_hi
-    ni = ui_slider!(ui, widget_id("ms_s_cur"), "Current / Field", Float32(s.current),
-        i_lo, i_hi)
+    ni = ui_slider!(
+        ui, widget_id("ms_s_cur"), "Current / Field", Float32(s.current),
+        i_lo, i_hi
+    )
     if abs(ni - Float32(s.current)) > 1.0f-6 * max(1.0f0, i_hi)
         s.current = Float64(ni)
         app.dirty = true
     end
-    nz = ui_slider!(ui, widget_id("ms_s_cz"), "Center z [m]", Float32(s.center.z),
-        -2.0f0, 2.0f0)
+    nz = ui_slider!(
+        ui, widget_id("ms_s_cz"), "Center z [m]", Float32(s.center.z),
+        -2.0f0, 2.0f0
+    )
     if abs(nz - Float32(s.center.z)) > 1.0f-4
         s.center = Vec3(s.center.x, s.center.y, Float64(nz))
         app.dirty = true
@@ -372,8 +384,10 @@ end
 function _render_presets_tab!(ui::UIContext, app::AppState)::Nothing
     for i in eachindex(PRESET_NAMES)
         sel = app.scene.preset_id == Int32(i)
-        if ui_button!(ui, widget_id("ms_pre_" * string(i)), PRESET_NAMES[i];
-                selected = sel, variant = sel ? VARIANT_PRIMARY : VARIANT_SECONDARY)
+        if ui_button!(
+                ui, widget_id("ms_pre_" * string(i)), PRESET_NAMES[i];
+                selected = sel, variant = sel ? VARIANT_PRIMARY : VARIANT_SECONDARY
+            )
             load_preset!(app.scene, Int32(i))
             if Int32(i) == PRESET_FLARE || Int32(i) == PRESET_SOLOVEV
                 app.slice_plane = SLICE_PLANE_RZ
@@ -389,15 +403,19 @@ function _render_presets_tab!(ui::UIContext, app::AppState)::Nothing
 end
 
 function _render_custom_tab!(ui::UIContext, app::AppState)::Nothing
-    new_use = ui_checkbox!(ui, widget_id("ms_use_expr"), "Add Custom B(x,y,z)",
-        app.scene.use_custom_expr)
+    new_use = ui_checkbox!(
+        ui, widget_id("ms_use_expr"), "Add Custom B(x,y,z)",
+        app.scene.use_custom_expr
+    )
     if new_use != app.scene.use_custom_expr
         app.scene.use_custom_expr = new_use
         app.dirty = true
     end
     for i in eachindex(EXPR_TEMPLATE_NAMES)
-        if ui_button!(ui, widget_id("ms_tmpl_" * string(i)), EXPR_TEMPLATE_NAMES[i];
-                variant = VARIANT_SECONDARY)
+        if ui_button!(
+                ui, widget_id("ms_tmpl_" * string(i)), EXPR_TEMPLATE_NAMES[i];
+                variant = VARIANT_SECONDARY
+            )
             set_custom_expr!(app.scene, EXPR_TEMPLATES[i])
             app.code_buf = CodeBuffer(EXPR_TEMPLATES[i]; capacity = 16384)
             app.scene.use_custom_expr = true
@@ -418,34 +436,46 @@ function _render_custom_tab!(ui::UIContext, app::AppState)::Nothing
 end
 
 function _render_diag_tab!(ui::UIContext, app::AppState)::Nothing
-    ns = ui_slider!(ui, widget_id("ms_nseeds"), "Field Lines", Float32(app.n_seeds),
-        2.0f0, 16.0f0; is_int = true)
+    ns = ui_slider!(
+        ui, widget_id("ms_nseeds"), "Field Lines", Float32(app.n_seeds),
+        2.0f0, 16.0f0; is_int = true
+    )
     if round(Int32, ns) != app.n_seeds
         app.n_seeds = round(Int32, ns)
         app.dirty = true
     end
-    np = ui_dropdown!(ui, widget_id("ms_sl_plane"), app.slice_plane, SLICE_PLANE_NAMES;
-        height = 28.0f0)
+    np = ui_dropdown!(
+        ui, widget_id("ms_sl_plane"), app.slice_plane, SLICE_PLANE_NAMES;
+        height = 28.0f0
+    )
     if np != app.slice_plane
         app.slice_plane = np
         app.slice_dirty = true
     end
-    nq = ui_dropdown!(ui, widget_id("ms_sl_qty"), app.slice_qty, SLICE_QTY_NAMES;
-        height = 28.0f0)
+    nq = ui_dropdown!(
+        ui, widget_id("ms_sl_qty"), app.slice_qty, SLICE_QTY_NAMES;
+        height = 28.0f0
+    )
     if nq != app.slice_qty
         app.slice_qty = nq
         app.slice_dirty = true
     end
-    nf = ui_slider!(ui, widget_id("ms_sl_frac"), "Slice Offset", app.slice_frac,
-        0.0f0, 1.0f0)
+    nf = ui_slider!(
+        ui, widget_id("ms_sl_frac"), "Slice Offset", app.slice_frac,
+        0.0f0, 1.0f0
+    )
     if abs(nf - app.slice_frac) > 1.0f-3
         app.slice_frac = nf
         app.slice_dirty = true
     end
-    app.show_contours = ui_checkbox!(ui, widget_id("ms_show_cnt"), "Show ψ Contours",
-        app.show_contours)
-    app.show_roi = ui_checkbox!(ui, widget_id("ms_show_roi"), "Show ROI Box",
-        app.show_roi)
+    app.show_contours = ui_checkbox!(
+        ui, widget_id("ms_show_cnt"), "Show ψ Contours",
+        app.show_contours
+    )
+    app.show_roi = ui_checkbox!(
+        ui, widget_id("ms_show_roi"), "Show ROI Box",
+        app.show_roi
+    )
     if ui_button!(ui, widget_id("ms_find_nulls"), "Re-run Null Search")
         detect_nulls!(app.nulls, app.scene)
         _refresh_null_summary!(app)
@@ -459,8 +489,10 @@ end
 function _render_solvers_tab!(ui::UIContext, app::AppState)::Nothing
     ws = app.worker
     btn_lbl = ws.connected ? "Stop Worker" : "Start Stock-Julia Worker"
-    if ui_button!(ui, widget_id("ms_wrk_conn"), btn_lbl;
-            variant = ws.connected ? VARIANT_SECONDARY : VARIANT_PRIMARY)
+    if ui_button!(
+            ui, widget_id("ms_wrk_conn"), btn_lbl;
+            variant = ws.connected ? VARIANT_SECONDARY : VARIANT_PRIMARY
+        )
         if ws.connected
             worker_stop!(ws)
         else
@@ -476,8 +508,10 @@ function _render_solvers_tab!(ui::UIContext, app::AppState)::Nothing
         ui, widget_id("ms_wrk_view"), ws.view_mode, vnames; height = 28.0f0,
     )
     ws.view_mode = worker_normalize_view(ws.task_id, ws.view_mode)
-    ng = ui_slider!(ui, widget_id("ms_wrk_n"), "Grid / Patches", Float32(ws.grid_n),
-        6.0f0, 24.0f0; is_int = true)
+    ng = ui_slider!(
+        ui, widget_id("ms_wrk_n"), "Grid / Patches", Float32(ws.grid_n),
+        6.0f0, 24.0f0; is_int = true
+    )
     ws.grid_n = round(Int32, ng)
     ws.reg_log10 = ui_slider!(
         ui, widget_id("ms_wrk_reg"), "log10(Reg λ)", ws.reg_log10, -10.0f0, -1.0f0,
@@ -546,8 +580,10 @@ function _render_export_tab!(ui::UIContext, app::AppState)::Nothing
         ok = write_cut_csv(p, app.cut)
         app.status_msg = ok ? ("Saved " * p) : "CSV export failed"
     end
-    if ui_button!(ui, widget_id("ms_send_tp"), "Send to TestParticleGUI";
-            variant = VARIANT_PRIMARY)
+    if ui_button!(
+            ui, widget_id("ms_send_tp"), "Send to TestParticleGUI";
+            variant = VARIANT_PRIMARY
+        )
         app.status_msg = start_testparticle_handoff!(app; dims = dims)
     end
     ui_label!(ui, app.status_msg)
@@ -612,24 +648,32 @@ function render_app!(
         ui, widget_id("ms_hdr_den"), app.ui_density, DENSITY_NAMES;
         width = 115.0f0, height = 28.0f0,
     )
-    if ui_button!(ui, widget_id("ms_tog_slice"),
+    if ui_button!(
+            ui, widget_id("ms_tog_slice"),
             app.show_slice ? "2D Slice: On" : "2D Slice: Off";
-            variant = VARIANT_SECONDARY, height = 28.0f0)
+            variant = VARIANT_SECONDARY, height = 28.0f0
+        )
         app.show_slice = !app.show_slice
     end
-    if ui_button!(ui, widget_id("ms_tog_met"),
+    if ui_button!(
+            ui, widget_id("ms_tog_met"),
             app.show_metrics ? "Metrics: On" : "Metrics: Off";
-            variant = VARIANT_SECONDARY, height = 28.0f0)
+            variant = VARIANT_SECONDARY, height = 28.0f0
+        )
         app.show_metrics = !app.show_metrics
     end
-    if ui_button!(ui, widget_id("ms_rst_cam"), "Reset View";
-            variant = VARIANT_SECONDARY, height = 28.0f0)
+    if ui_button!(
+            ui, widget_id("ms_rst_cam"), "Reset View";
+            variant = VARIANT_SECONDARY, height = 28.0f0
+        )
         reset_camera!(app.cam)
     end
-    if ui_button!(ui, widget_id("ms_hdr_mcp"),
+    if ui_button!(
+            ui, widget_id("ms_hdr_mcp"),
             app.mcp.active ? "Agent: On" : "Agent: Off";
             variant = app.mcp.active ? VARIANT_PRIMARY : VARIANT_SECONDARY,
-            height = 28.0f0)
+            height = 28.0f0
+        )
         if app.mcp.active
             mcp_server_stop!(app.mcp)
             app.status_msg = "MCP Agent Bridge stopped"
@@ -641,8 +685,10 @@ function render_app!(
         end
     end
     if !isempty(app.agent_undo_stack) &&
-            ui_button!(ui, widget_id("ms_hdr_undo"), "Undo";
-                variant = VARIANT_SECONDARY, height = 28.0f0)
+            ui_button!(
+            ui, widget_id("ms_hdr_undo"), "Undo";
+            variant = VARIANT_SECONDARY, height = 28.0f0
+        )
         undo_agent_edit!(app)
     end
     end_container!(ui)
@@ -726,8 +772,10 @@ function render_app!(
     if app.show_metrics
         split_second!(ui)
         if show_worker_res
-            begin_panel!(ui, "Worker Diagnostics"; padding = Edges(6.0f0), gap = 4.0f0,
-                weight = 1.0f0)
+            begin_panel!(
+                ui, "Worker Diagnostics"; padding = Edges(6.0f0), gap = 4.0f0,
+                weight = 1.0f0
+            )
             ui_label!(ui, app.worker.status_str)
             ui_plot!(
                 ui, widget_id("ms_wrk_plot"), app.worker.plot_state,
@@ -736,8 +784,10 @@ function render_app!(
             )
             end_container!(ui)
         else
-            begin_panel!(ui, "1D Cut & Topology"; padding = Edges(6.0f0), gap = 4.0f0,
-                weight = 1.0f0)
+            begin_panel!(
+                ui, "1D Cut & Topology"; padding = Edges(6.0f0), gap = 4.0f0,
+                weight = 1.0f0
+            )
             ui_label!(ui, app.metrics.summary_str * "   |   " * app.null_summary_str)
             ui_plot!(
                 ui, widget_id("ms_cut_plot"), app.plot_state, app.series_views,
@@ -779,8 +829,10 @@ function render_app!(
                         y1 = ir.y + Float32(1.0 - (cv[k] - app.slice.ymin) / dv) * ir.h
                         x2 = ir.x + Float32((cu[k + 1] - app.slice.xmin) / du) * ir.w
                         y2 = ir.y + Float32(1.0 - (cv[k + 1] - app.slice.ymin) / dv) * ir.h
-                        draw!(list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
-                            Stroke(c_col, 1.0f0))
+                        draw!(
+                            list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
+                            Stroke(c_col, 1.0f0)
+                        )
                     end
                 end
                 for np in app.nulls
@@ -981,9 +1033,11 @@ function run_gui(; args::Vector{String} = ARGS)::Cint
         return ok ? Cint(0) : Cint(1)
     end
     if opts.headless && opts.frames == Int64(0) &&
-            (!isempty(opts.export_vti) || !isempty(opts.export_vtk) ||
-            !isempty(opts.export_vtp) || !isempty(opts.export_jl) ||
-            !isempty(opts.project_out))
+            (
+            !isempty(opts.export_vti) || !isempty(opts.export_vtk) ||
+                !isempty(opts.export_vtp) || !isempty(opts.export_jl) ||
+                !isempty(opts.project_out)
+        )
         return Cint(0)
     end
     backend = opts.cpu ? BACKEND_CPU : BACKEND_GL
