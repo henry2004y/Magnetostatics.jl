@@ -34,7 +34,8 @@ function _validate_obs_unc(uncertainties, values, ::Type{T}, name::AbstractStrin
     uncertainties === nothing && return nothing
     size(uncertainties) == size(values) ||
         throw(ArgumentError("$name must match observation values shape"))
-    out = T.(uncertainties)
+    out = similar(values, T)
+    out .= uncertainties
     for k in eachindex(out, values)
         isfinite(values[k]) || continue
         isfinite(out[k]) && out[k] > 0 ||
@@ -236,7 +237,8 @@ struct VacuumModel <: AbstractPhysicsModel end
 
 2D magnetohydrostatic equilibrium physics model coupling nodal flux with Chebyshev
 flux-function profiles for pressure (`pressure_degree >= 1`) and axial/toroidal field
-(`axial_degree >= -1`; `-1` disables the profile when no out-of-plane data exist).
+(`axial_degree >= -1`; `-1` or absent out-of-plane magnetic measurements disable the
+profile).
 """
 struct GradShafranovModel <: AbstractPhysicsModel
     pressure_degree::Int
@@ -291,11 +293,16 @@ function FluxGrid2D(
     if geometry === :axisymmetric
         dom[1] > 0 || throw(ArgumentError("domain Rmin must be positive"))
     end
+    frame_T = SMatrix{3, 3, T, 9}(frame)
+    tol = max(T(1.0e-8), 100 * eps(T))
+    isapprox(frame_T' * frame_T, one(SMatrix{3, 3, T, 9}); atol = tol, rtol = tol) &&
+        det(frame_T) > 0 ||
+        throw(ArgumentError("frame must be a right-handed orthonormal 3 × 3 matrix"))
     return FluxGrid2D{T}(
         dom,
         (Int(grid_size[1]), Int(grid_size[2])),
         geometry,
-        SMatrix{3, 3, T, 9}(frame),
+        frame_T,
         SVector{3, T}(origin),
     )
 end

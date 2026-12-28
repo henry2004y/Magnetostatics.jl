@@ -4,7 +4,22 @@ using Test
 using Magnetostatics
 using StaticArrays
 using LinearAlgebra
+using SparseArrays
 using LinearSolve: UMFPACKFactorization
+
+struct _DummyObs <: AbstractObservation end
+
+struct _FailingLMContext
+    n_res::Int
+    n_unknowns::Int
+end
+
+function Magnetostatics._odil_eval_residual_and_jacobian!(
+        r::Vector{Float64}, ::Vector{Float64}, ctx::_FailingLMContext
+    )
+    fill!(r, 0.0)
+    return r, sparse([1], [1], [NaN], ctx.n_res, ctx.n_unknowns)
+end
 
 point_matrix(points) = [p[k] for p in vec(collect(points)), k in 1:3]
 
@@ -72,24 +87,34 @@ end
 end
 
 @testset "Analytic Jacobian vs finite differences" begin
+    ex_r, ez_r = normalize(SVector(1.0, 2.0, 1.0)), normalize(SVector(-1.0, 0.0, 1.0))
+    rot_frame = hcat(ex_r, cross(ez_r, ex_r), ez_r)
+    id_frame = one(SMatrix{3, 3, Float64, 9})
     configs = (
-        (:planar, true, :Bz, (-0.8, 0.8, -0.5, 0.5)),
-        (:planar, false, :Bz, (-0.8, 0.8, -0.5, 0.5)),
-        (:axisymmetric, true, :F, (0.6, 1.6, -0.5, 0.5)),
-        (:axisymmetric, false, :F, (0.6, 1.6, -0.5, 0.5)),
-        (:axisymmetric, false, :FFprime, (0.6, 1.6, -0.5, 0.5)),
+        (:planar, true, :Bz, (-0.8, 0.8, -0.5, 0.5), id_frame, false),
+        (:planar, false, :Bz, (-0.8, 0.8, -0.5, 0.5), id_frame, false),
+        (:planar, true, :Bz, (-0.8, 0.8, -0.5, 0.5), rot_frame, true),
+        (:axisymmetric, true, :F, (0.6, 1.6, -0.5, 0.5), id_frame, false),
+        (:axisymmetric, false, :F, (0.6, 1.6, -0.5, 0.5), id_frame, false),
+        (:axisymmetric, false, :none, (0.6, 1.6, -0.5, 0.5), id_frame, false),
     )
     solver = ODILSolver(; pde_weight = 2.0, smoothness = 1.0e-2, profile_regularization = 1.0e-4)
-    for (geom, has_p, tmode, dom) in configs
+    for (geom, has_p, tmode, dom, frame, partial_nan) in configs
         pos = geom === :planar ? [-0.3 -0.2; 0.2 0.1; 0.4 -0.1] : [0.8 -0.2; 1.2 0.1; 1.0 0.3]
         B_obs = [0.1 0.5 -0.2; -0.15 0.45 0.1; 0.05 0.48 0.2]
-        tmode === :FFprime && (B_obs[:, 2] .= NaN)
+        f_unc = partial_nan ? [0.05 0.2 0.1; 0.1 0.08 0.25; 0.15 0.12 0.06] :
+            fill(0.1, size(B_obs))
+        if partial_nan
+            B_obs[1, 3] = NaN
+            B_obs[2, 1] = NaN
+        end
+        tmode === :none && (B_obs[:, 2] .= NaN)
         d_dirs = point_matrix(
             (normalize(SVector(1.0, 0.0, 0.0)), normalize(SVector(0.3, 0.6, -0.7)), normalize(SVector(0.0, 0.0, 1.0)))
         )
         d_vals = [0.12, -0.05, 0.18]
         obs_list = AbstractObservation[
-            FieldObservations(pos, B_obs; uncertainties = fill(0.1, size(B_obs))),
+            FieldObservations(pos, B_obs; uncertainties = f_unc),
             DirectionalObservations(pos, d_dirs, d_vals; uncertainties = fill(0.15, 3)),
             FluxObservations(pos[1:1, :], [0.3]; uncertainties = [0.05]),
             CurrentObservations(pos[2:2, :], [1.0e3]; uncertainties = [5.0e2]),
@@ -97,14 +122,15 @@ end
         if has_p
             push!(obs_list, PressureObservations(pos, [1.2, 1.5, 1.1]; uncertainties = fill(0.2, 3)))
         end
-        state = FluxGrid2D(dom; grid_size = (6, 5), geometry = geom)
+        state = FluxGrid2D(dom; grid_size = (6, 5), geometry = geom, frame)
         phys = GradShafranovModel(; pressure_degree = 2, axial_degree = 2)
         obs_tup = Tuple(obs_list)
         data = Magnetostatics._collect_flux2d_obs(state, obs_tup)
+        f_deg_cfg = tmode === :none ? -1 : 2
         sc = Magnetostatics._Flux2DScales{Float64}(
-            1.0, 0.5, 1.0, 0.5^2 / Magnetostatics.μ₀, 0.5, 0.25,
-            0.1, 0.4, 5.0, 0.0, tmode, has_p, false, 2, 2,
-            fill(0.1, size(B_obs)), fill(0.15, 3), [0.05],
+            1.0, 0.5, 1.0, 0.5^2 / Magnetostatics.μ₀, 0.5,
+            0.1, 0.4, 5.0, 0.0, tmode, has_p, false, 2, f_deg_cfg,
+            f_unc, fill(0.15, 3), [0.05],
             has_p ? fill(0.2, 3) : Float64[], [5.0e2],
         )
         ctx = Magnetostatics._build_flux2d_ctx(state, :grad_shafranov, sc, solver, data)
@@ -368,6 +394,261 @@ end
     @test norm(point_matrix(fit_lu(p) for p in heldout) - pred_B) / norm(exp_B) < 1.0e-10
 end
 
+@testset "Boundary PDE stencils and CurrentObservations" begin
+    xs = range(0.0, 1.0; length = 5)
+    ys = range(0.0, 1.0; length = 5)
+    f_planar(x, y) = x^3 + y^3
+    lap_planar(x, y) = 6x + 6y
+    z_p = vec([f_planar(x, y) for x in xs, y in ys])
+    for (u, v) in ((0.0, 0.5), (1.0, 0.5), (0.5, 0.0), (0.5, 1.0), (0.0, 0.0), (1.0, 1.0))
+        st = Magnetostatics._make_stencil(
+            Magnetostatics._pde_stencil_at_point(xs, ys, u, v, :planar)
+        )
+        @test Magnetostatics._eval_stencil(st, z_p) ≈ lap_planar(u, v) atol = 1.0e-11
+    end
+
+    Rs = range(0.5, 1.5; length = 5)
+    Zs = range(-0.5, 0.5; length = 5)
+    f_axi(R, Z) = R^2 + 3R + Z^3
+    ds_axi(R, Z) = -3 / R + 6Z
+    z_a = vec([f_axi(R, Z) for R in Rs, Z in Zs])
+    for (R, Z) in ((0.5, 0.0), (1.5, 0.0), (1.0, -0.5), (1.0, 0.5), (0.5, -0.5))
+        st = Magnetostatics._make_stencil(
+            Magnetostatics._pde_stencil_at_point(Rs, Zs, R, Z, :axisymmetric)
+        )
+        @test Magnetostatics._eval_stencil(st, z_a) ≈ ds_axi(R, Z) atol = 1.0e-10
+    end
+
+    dom = (-1.0, 1.0, -0.15, 0.15)
+    prob = manufactured_planar_problem()
+    pts = reduce(
+        vcat,
+        [reshape([x, y], 1, 2) for x in (-1.0, -0.5, 0.0, 0.5, 1.0) for y in (-0.15, 0.0, 0.15)],
+    )
+    B_pts = point_matrix(prob.local_field(r[1], r[2]) for r in eachrow(pts))
+    j_const = fill(-0.001 / Magnetostatics.μ₀, size(pts, 1))
+    fit = solve(
+        ODILSolver(; pde_weight = 20.0, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(dom; grid_size = (17, 9), geometry = :planar),
+            GradShafranovModel(; pressure_degree = 1, axial_degree = 1),
+            (
+                FieldObservations(pts, B_pts),
+                CurrentObservations(pts, j_const),
+            ),
+        ),
+    )
+    @test fit.diagnostics.current_rms !== nothing
+    @test fit.diagnostics.current_rms < 20.0
+end
+
+@testset "Planar missing components and rotated uncertainties" begin
+    prob = manufactured_planar_problem()
+    dom = (-1.0, 1.0, -0.15, 0.15)
+    pts_id = reduce(
+        vcat,
+        [reshape([x, y], 1, 2) for x in range(-0.8, 0.8; length = 7) for y in (-0.12, 0.0, 0.12)],
+    )
+    B_id = point_matrix(prob.local_field(r[1], r[2]) for r in eachrow(pts_id))
+    B_id[1:2:end, 3] .= NaN
+    fit_id = solve(
+        ODILSolver(; pde_weight = 30.0, smoothness = 1.0e-6, profile_regularization = 1.0e-10),
+        ODILProblem(
+            FluxGrid2D(dom; grid_size = (21, 13), geometry = :planar),
+            GradShafranovModel(; pressure_degree = 1, axial_degree = 1),
+            FieldObservations(pts_id, B_id),
+        ),
+    )
+    pt_id = SVector(0.2, 0.05, 0.0)
+    @test fit_id(pt_id) ≈ prob.local_field(0.2, 0.05) rtol = 5.0e-3 atol = 5.0e-5
+
+    # Check single-row [Bx, By, NaN] with identity frame preserves Bx, By rows
+    st_chk = FluxGrid2D(dom; grid_size = (6, 5), geometry = :planar)
+    o_chk = (FieldObservations([0.0 0.0], [1.0 2.0 NaN]),)
+    d_chk = Magnetostatics._collect_flux2d_obs(st_chk, o_chk)
+    @test isfinite(d_chk.f_val[1, 1]) && isfinite(d_chk.f_val[1, 2]) && isnan(d_chk.f_val[1, 3])
+
+    # Rotated frame with partial NaNs and unequal component uncertainties
+    B_rot = copy(prob.observed)
+    unc_rot = fill(1.0e-4, size(B_rot))
+    for i in 1:size(B_rot, 1)
+        if i % 5 == 0
+            B_rot[i, 3] = NaN
+            unc_rot[i, 1] = 1.0e-4
+            unc_rot[i, 2] = 5.0e-4
+        end
+    end
+    pos_x = hcat(prob.xs, zeros(length(prob.xs)))
+    p_obs = copy(prob.pressures)
+    fit_rot = solve(
+        ODILSolver(; pde_weight = 50.0, smoothness = 1.0e-6, profile_regularization = 1.0e-10),
+        ODILProblem(
+            FluxGrid2D(
+                dom; grid_size = (25, 13), geometry = :planar,
+                frame = prob.frame, origin = prob.origin,
+            ),
+            GradShafranovModel(; pressure_degree = 1, axial_degree = 1),
+            (
+                FieldObservations(pos_x, B_rot; uncertainties = unc_rot),
+                PressureObservations(pos_x, p_obs),
+            ),
+        ),
+    )
+    pt_rot = prob.origin + prob.frame * SVector(0.13, 0.07, 0.0)
+    @test fit_rot(pt_rot) ≈ prob.frame * prob.local_field(0.13, 0.07) rtol = 1.0e-2 atol = 5.0e-5
+end
+
+@testset "Poloidal-only modes, directional toroidal, and warm-start" begin
+    # Axisymmetric GradShafranovModel without toroidal measurements
+    eq = SolovevEquilibrium(2.0, 1.5, 1.5, 1.2)
+    dom_a = (0.8, 2.1, -0.7, 0.7)
+    pts_rz = reduce(
+        vcat,
+        [reshape([R, Z], 1, 2) for R in range(0.85, 2.05; length = 7) for Z in range(-0.65, 0.65; length = 6)],
+    )
+    B_pol = point_matrix(eq(SVector(r[1], 0.0, r[2])) for r in eachrow(pts_rz))
+    B_pol[:, 2] .= NaN
+    fit_pol = solve(
+        ODILSolver(; pde_weight = 20.0, smoothness = 1.0e-5, profile_regularization = 1.0e-8),
+        ODILProblem(
+            FluxGrid2D(dom_a; grid_size = (25, 25), geometry = :axisymmetric),
+            GradShafranovModel(; pressure_degree = 3, axial_degree = 2),
+            FieldObservations(pts_rz, B_pol),
+        ),
+    )
+    @test fit_pol.toroidal_mode === :none
+    @test isempty(fit_pol.axial_coefficients)
+    pt_a = SVector(1.3, 0.0, 0.2)
+    b_p = fit_pol(pt_a)
+    b_e = eq(pt_a)
+    @test iszero(b_p[2])
+    @test hypot(b_p[1] - b_e[1], b_p[3] - b_e[3]) / hypot(b_e[1], b_e[3]) < 0.01
+    h = 1.0e-5
+    dp = SVector{3}(
+        ntuple(3) do k
+            s = h * SVector{3}(ntuple(i -> i == k, 3))
+            (thermal_pressure(fit_pol, pt_a + s) - thermal_pressure(fit_pol, pt_a - s)) / (2h)
+        end
+    )
+    @test cross(current_density(fit_pol, pt_a), fit_pol(pt_a)) ≈ dp rtol = 5.0e-2 atol = 1.0e-1
+    @test poloidal_flux(fit_pol, (1.3, 0.2)) ≈ poloidal_flux(fit_pol, pt_a)
+    @test flux_function(fit_pol, (1.3, 0.2)) ≈ flux_function(fit_pol, pt_a)
+    @test_throws DomainError flux_function(fit_pol, (0.1, 0.0))
+
+    # Toroidal data supplied only via DirectionalObservations
+    B_full = point_matrix(eq(SVector(r[1], 0.0, r[2])) for r in eachrow(pts_rz))
+    dirs_phi = repeat([0.0 1.0 0.0], size(pts_rz, 1), 1)
+    fit_dir_tor = solve(
+        ODILSolver(; pde_weight = 20.0, smoothness = 1.0e-5, profile_regularization = 1.0e-8),
+        ODILProblem(
+            FluxGrid2D(dom_a; grid_size = (21, 21), geometry = :axisymmetric),
+            GradShafranovModel(; pressure_degree = 2, axial_degree = 1),
+            (
+                FieldObservations(pts_rz, B_pol),
+                DirectionalObservations(pts_rz, dirs_phi, B_full[:, 2]),
+            ),
+        ),
+    )
+    @test fit_dir_tor.toroidal_mode === :F
+    @test fit_dir_tor(pt_a)[2] ≈ b_e[2] rtol = 0.02
+
+    # Planar poloidal-only (no Bz measurements) and Matrix warm-start
+    prob = manufactured_planar_problem()
+    dom_p = (-1.0, 1.0, -0.15, 0.15)
+    pts_p = reduce(
+        vcat,
+        [reshape([x, y], 1, 2) for x in range(-0.8, 0.8; length = 7) for y in (-0.12, 0.12)],
+    )
+    B_p2 = point_matrix(prob.local_field(r[1], r[2]) for r in eachrow(pts_p))
+    B_p2[:, 3] .= NaN
+    xs_ws = range(-1.0, 1.0; length = 11)
+    ys_ws = range(-0.15, 0.15; length = 9)
+    psi_mat = [prob.A(x, y) for x in xs_ws, y in ys_ws]
+    pmin, pmax = extrema(psi_mat)
+    init_st = (;
+        flux = psi_mat,
+        pressure_coefficients = [0.0, -0.001 / Magnetostatics.μ₀],
+        flux_offset = (pmin + pmax) / 2,
+        flux_scale = max((pmax - pmin) / 2, 1.0e-8) * 1.1,
+    )
+    fit_p_pol = solve(
+        ODILSolver(; pde_weight = 30.0, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(dom_p; grid_size = (17, 11), geometry = :planar),
+            GradShafranovModel(; pressure_degree = 1, axial_degree = 1),
+            FieldObservations(pts_p, B_p2);
+            initial_state = init_st,
+        ),
+    )
+    @test fit_p_pol.toroidal_mode === :none
+    @test isempty(fit_p_pol.axial_coefficients)
+
+    # Supplying flux_scale without flux_offset and omitting axial_coefficients
+    B_p_full = point_matrix(prob.local_field(r[1], r[2]) for r in eachrow(pts_p))
+    fit_p_fb = solve(
+        ODILSolver(; levels = 1, pde_weight = 30.0, smoothness = 1.0e-6),
+        ODILProblem(
+            FluxGrid2D(dom_p; grid_size = (17, 11), geometry = :planar),
+            GradShafranovModel(; pressure_degree = 1, axial_degree = 0),
+            FieldObservations(pts_p, B_p_full);
+            initial_state = (; flux = psi_mat, flux_scale = init_st.flux_scale),
+        ),
+    )
+    @test fit_p_fb.toroidal_mode === :Bz
+    psi_axi_init = [
+        poloidal_flux(eq, SVector(R, 0.0, Z))
+            for R in range(dom_a[1], dom_a[2]; length = 9),
+            Z in range(dom_a[3], dom_a[4]; length = 9)
+    ]
+    fit_a_fb = solve(
+        ODILSolver(; levels = 1, pde_weight = 20.0, smoothness = 1.0e-5),
+        ODILProblem(
+            FluxGrid2D(dom_a; grid_size = (17, 17), geometry = :axisymmetric),
+            GradShafranovModel(; pressure_degree = 2, axial_degree = 0),
+            FieldObservations(pts_rz, B_full);
+            initial_state = (; flux = psi_axi_init),
+        ),
+    )
+    @test fit_a_fb.toroidal_mode === :F
+    pt_p = SVector(0.2, 0.05, 0.0)
+    @test iszero(current_density(fit_p_pol, pt_p)[1])
+    @test iszero(current_density(fit_p_pol, pt_p)[2])
+    @test flux_function(fit_p_pol, (0.2, 0.05)) ≈ flux_function(fit_p_pol, pt_p)
+    @test thermal_pressure(fit_p_pol, (0.2, 0.05)) ≈ thermal_pressure(fit_p_pol, pt_p)
+end
+
+@testset "StaticArray uncertainties and optimizer defensive paths" begin
+    pts = [0.6 -0.2; 1.0 0.0; 1.4 0.2]
+    B = [0.1 0.2 0.3; 0.0 0.2 0.1; -0.1 0.2 -0.2]
+    sm = @SMatrix fill(0.05, 3, 3)
+    sv = @SVector fill(0.05, 3)
+    fo = FieldObservations(pts, B; uncertainties = sm)
+    @test fo.uncertainties isa Matrix{Float64}
+    d_o = DirectionalObservations(pts, repeat([1.0 0.0 0.0], 3, 1), [0.1, 0.0, -0.1]; uncertainties = sv)
+    @test d_o.uncertainties isa Vector{Float64}
+    flo = FluxObservations(pts, [0.1, 0.2, 0.3]; uncertainties = sv)
+    @test flo.uncertainties isa Vector{Float64}
+    po = PressureObservations(pts, [1.0, 2.0, 3.0]; uncertainties = sv)
+    @test po.uncertainties isa Vector{Float64}
+    co_v = CurrentObservations(pts, [1.0, 2.0, 3.0]; uncertainties = sv)
+    @test co_v.uncertainties isa Vector{Float64}
+    co_m = CurrentObservations(pts, B; uncertainties = sm)
+    @test co_m.uncertainties isa Matrix{Float64}
+
+    H_bad = sparse([1, 2], [1, 2], [-10.0, -10.0], 2, 2)
+    _, ok_chol = Magnetostatics._solve_normal_eq(H_bad, [1.0, 1.0], [1.0, 1.0], 1.0e-6)
+    @test !ok_chol
+    H_sing = sparse(Int[], Int[], Float64[], 2, 2)
+    _, ok_lu = Magnetostatics._solve_normal_eq(
+        H_sing, [1.0, 1.0], [0.0, 0.0], 0.0, UMFPACKFactorization()
+    )
+    @test !ok_lu
+    _, _, conv_bad, _ = Magnetostatics._solve_odil_lm(
+        [0.0], _FailingLMContext(1, 1); maxiters = 30, abstol = 1.0e-9, reltol = 1.0e-9
+    )
+    @test !conv_bad
+end
+
 @testset "Input validation" begin
     pts = [0.6 -0.2; 1.0 0.0; 1.4 0.2]
     B = [0.1 0.2 0.3; 0.0 0.2 0.1; -0.1 0.2 -0.2]
@@ -375,6 +656,9 @@ end
     @test_throws ArgumentError FluxGrid2D((0.0, 1.5, -0.5, 0.5); geometry = :axisymmetric)
     @test_throws ArgumentError FluxGrid2D(dom; geometry = :invalid)
     @test_throws ArgumentError FluxGrid2D(dom; grid_size = (3, 9))
+    @test_throws ArgumentError FluxGrid2D(dom; geometry = :planar, frame = diagm([2.0, 1.0, 1.0]))
+    @test_throws ArgumentError FluxGrid2D(dom; geometry = :planar, frame = [1.0 0.5 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])
+    @test_throws ArgumentError FluxGrid2D(dom; geometry = :planar, frame = diagm([1.0, 1.0, -1.0]))
     @test_throws ArgumentError GradShafranovModel(; pressure_degree = 0)
     @test_throws ArgumentError GradShafranovModel(; axial_degree = -2)
     @test_throws ArgumentError ODILSolver(; pde_weight = -1.0)
@@ -387,6 +671,29 @@ end
         ODILSolver(),
         ODILProblem(FluxGrid2D(dom), VacuumModel(), CurrentObservations(pts, B)),
     )
+    @test_throws ArgumentError solve(
+        ODILSolver(),
+        ODILProblem(
+            FluxGrid2D(dom),
+            VacuumModel(),
+            (FieldObservations(pts, B), PressureObservations(pts, [1.0, 1.0, 1.0])),
+        ),
+    )
+    @test_throws ArgumentError solve(
+        ODILSolver(),
+        ODILProblem(FluxGrid2D(dom), VacuumModel(), _DummyObs()),
+    )
+    for bad_init in (
+            (; flux_scale = 0.0),
+            (; flux_scale = -1.0),
+            (; flux_offset = NaN),
+            (; flux = (x, y) -> NaN),
+        )
+        @test_throws ArgumentError solve(
+            ODILSolver(),
+            ODILProblem(FluxGrid2D(dom), VacuumModel(), FieldObservations(pts, B); initial_state = bad_init),
+        )
+    end
 end
 
 end # module test_odil

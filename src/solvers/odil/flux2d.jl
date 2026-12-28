@@ -208,8 +208,8 @@ end
 function _bilinear_weights(xs::AbstractRange{T}, ys::AbstractRange{T}, u::T, v::T) where {T}
     i = _find_cell_index(xs, u)
     j = _find_cell_index(ys, v)
-    tx = (u - xs[i]) / step(xs)
-    ty = (v - ys[j]) / step(ys)
+    tx = clamp((u - xs[i]) / step(xs), zero(T), one(T))
+    ty = clamp((v - ys[j]) / step(ys), zero(T), one(T))
     w00 = (one(T) - tx) * (one(T) - ty)
     w10 = tx * (one(T) - ty)
     w01 = (one(T) - tx) * ty
@@ -224,6 +224,23 @@ function _nodal_deriv_stencil_1d(i::Int, n::Int, inv_h::T) where {T}
         return ((n - 2, T(0.5) * inv_h), (n - 1, -T(2) * inv_h), (n, T(1.5) * inv_h))
     else
         return ((i - 1, -T(0.5) * inv_h), (i + 1, T(0.5) * inv_h))
+    end
+end
+
+function _nodal_d2_stencil_1d(i::Int, n::Int, inv_h2::T) where {T}
+    if i == 1
+        return (
+            (1, T(2) * inv_h2), (2, -T(5) * inv_h2), (3, T(4) * inv_h2), (4, -inv_h2),
+        )
+    elseif i == n
+        return (
+            (n - 3, -inv_h2),
+            (n - 2, T(4) * inv_h2),
+            (n - 1, -T(5) * inv_h2),
+            (n, T(2) * inv_h2),
+        )
+    else
+        return ((i - 1, inv_h2), (i, -T(2) * inv_h2), (i + 1, inv_h2))
     end
 end
 
@@ -286,27 +303,23 @@ function _pde_stencil_at_point(
     inv_hy = inv(step(ys))
     inv_hx2 = inv_hx^2
     inv_hy2 = inv_hy^2
-    i = clamp(_find_cell_index(xs, u), 2, n1 - 2)
-    j = clamp(_find_cell_index(ys, v), 2, n2 - 2)
-    tx = clamp((u - xs[i]) * inv_hx, zero(T), one(T))
-    ty = clamp((v - ys[j]) * inv_hy, zero(T), one(T))
-    corners = (
-        (i, j, (one(T) - tx) * (one(T) - ty)),
-        (i + 1, j, tx * (one(T) - ty)),
-        (i, j + 1, (one(T) - tx) * ty),
-        (i + 1, j + 1, tx * ty),
-    )
+    i, j, w00, w10, w01, w11 = _bilinear_weights(xs, ys, u, v)
+    corners = ((i, j, w00), (i + 1, j, w10), (i, j + 1, w01), (i + 1, j + 1, w11))
     op_map = Dict{Int, T}()
     for (ci, cj, w) in corners
         iszero(w) && continue
-        dR_fac = geometry === :axisymmetric ? -inv(xs[ci]) * T(0.5) * inv_hx : zero(T)
-        _accumulate_stencil!(
-            op_map, _odil_grid_idx(ci, cj, n1), w * (-T(2) * (inv_hx2 + inv_hy2))
-        )
-        _accumulate_stencil!(op_map, _odil_grid_idx(ci - 1, cj, n1), w * (inv_hx2 - dR_fac))
-        _accumulate_stencil!(op_map, _odil_grid_idx(ci + 1, cj, n1), w * (inv_hx2 + dR_fac))
-        _accumulate_stencil!(op_map, _odil_grid_idx(ci, cj - 1, n1), w * inv_hy2)
-        _accumulate_stencil!(op_map, _odil_grid_idx(ci, cj + 1, n1), w * inv_hy2)
+        for (ii, s) in _nodal_d2_stencil_1d(ci, n1, inv_hx2)
+            _accumulate_stencil!(op_map, _odil_grid_idx(ii, cj, n1), w * s)
+        end
+        for (jj, s) in _nodal_d2_stencil_1d(cj, n2, inv_hy2)
+            _accumulate_stencil!(op_map, _odil_grid_idx(ci, jj, n1), w * s)
+        end
+        if geometry === :axisymmetric
+            inv_R = inv(xs[ci])
+            for (ii, s) in _nodal_deriv_stencil_1d(ci, n1, inv_hx)
+                _accumulate_stencil!(op_map, _odil_grid_idx(ii, cj, n1), -w * inv_R * s)
+            end
+        end
     end
     return _dict_to_pairs(op_map)
 end
@@ -405,10 +418,9 @@ function _collect_flux2d_obs(
             _validate_flux2d_positions(obs.positions, dom, "FieldObservations", geom)
             pos_T = Matrix{T}(obs.positions)
             val_T = Matrix{T}(obs.values)
-            local_B = geom === :planar ? val_T * frame : val_T
             unc_T = obs.uncertainties === nothing ? nothing : Matrix{T}(obs.uncertainties)
             push!(f_pos_list, pos_T)
-            push!(f_val_list, local_B)
+            push!(f_val_list, val_T)
             push!(f_unc_list, unc_T)
         elseif obs isa DirectionalObservations
             _validate_flux2d_positions(obs.positions, dom, "DirectionalObservations", geom)
@@ -512,7 +524,6 @@ struct _Flux2DScales{T}
     R_mid::T
     p0::T
     F0::T
-    G0::T
     psi_offset::T
     psi_scale::T
     scale_ratio::T
@@ -560,10 +571,11 @@ struct _Flux2DCtx{T, Rx, Ry}
     dir_lin_inv_sig::Vector{T}
     psi_inv_sig::Vector{T}
     j_inv_sig::Vector{T}
+    b_tor_grad::Vector{_ODILStencil{T}}
     b_tor_stencils::Vector{_ODILStencil{T}}
     b_tor_targets::Vector{T}
     b_tor_inv_sig::Vector{T}
-    b_tor_inv_R::Vector{T}
+    b_tor_fac::Vector{T}
     dir_nl_grad::Vector{_ODILStencil{T}}
     dir_nl_val::Vector{_ODILStencil{T}}
     dir_nl_tor_fac::Vector{T}
@@ -636,13 +648,7 @@ function _build_flux2d_ctx(
     else
         has_pressure ? (p_deg + 1) : p_deg
     end
-    n_f_active = if toroidal_mode === :F || toroidal_mode === :Bz
-        f_deg + 1
-    elseif toroidal_mode === :FFprime && !vacuum
-        f_deg + 1
-    else
-        0
-    end
+    n_f_active = (toroidal_mode === :F || toroidal_mode === :Bz) ? (f_deg + 1) : 0
     offset_p = n_psi
     offset_f = offset_p + n_p_active
     n_unknowns = offset_f + n_f_active
@@ -650,42 +656,76 @@ function _build_flux2d_ctx(
     b_pol_stencils = _ODILStencil{T}[]
     b_pol_targets = T[]
     b_pol_inv_sig = T[]
-    b_pol_scale = T[]
+    b_tor_grad = _ODILStencil{T}[]
     b_tor_stencils = _ODILStencil{T}[]
     b_tor_targets = T[]
     b_tor_inv_sig = T[]
-    b_tor_inv_R = T[]
+    b_tor_fac = T[]
+    empty_stencil = _ODILStencil{T}(Int[], T[])
 
     c_pol1 = 1
     c_pol2 = geom === :planar ? 2 : 3
     c_tor = geom === :planar ? 3 : 2
     psi_scale = scales.psi_scale
+    frame = state.frame
 
     for m in axes(data.f_pos, 1)
         u, v = data.f_pos[m, 1], data.f_pos[m, 2]
-        v1 = data.f_val[m, c_pol1]
-        v2 = data.f_val[m, c_pol2]
-        if isfinite(v1) || isfinite(v2)
+        if geom === :planar
+            any(k -> isfinite(data.f_val[m, k]), 1:3) || continue
             dx_p, dy_p = _grad_stencil_2d(xs, ys, u, v)
-            if isfinite(v1)
-                push!(b_pol_stencils, _make_stencil(dy_p))
-                push!(b_pol_targets, v1)
-                push!(b_pol_inv_sig, inv(scales.f_unc[m, c_pol1]))
-                push!(b_pol_scale, geom === :planar ? psi_scale : -psi_scale / u)
+            for k in 1:3
+                vk = data.f_val[m, k]
+                isfinite(vk) || continue
+                q1, q2, q3 = frame[k, 1], frame[k, 2], frame[k, 3]
+                inv_s = inv(scales.f_unc[m, k])
+                grad_st = _make_stencil(
+                    _combine_stencils(dx_p, dy_p, -q2 * psi_scale, q1 * psi_scale)
+                )
+                if abs(q3) > eps(T) && toroidal_mode === :Bz
+                    push!(b_tor_grad, grad_st)
+                    push!(b_tor_stencils, _interp_stencil_2d(xs, ys, u, v))
+                    push!(b_tor_fac, q3 * scales.B0)
+                    push!(b_tor_targets, vk)
+                    push!(b_tor_inv_sig, inv_s)
+                else
+                    push!(b_pol_stencils, grad_st)
+                    push!(b_pol_targets, vk)
+                    push!(b_pol_inv_sig, inv_s)
+                end
             end
-            if isfinite(v2)
-                push!(b_pol_stencils, _make_stencil(dx_p))
-                push!(b_pol_targets, v2)
-                push!(b_pol_inv_sig, inv(scales.f_unc[m, c_pol2]))
-                push!(b_pol_scale, geom === :planar ? -psi_scale : psi_scale / u)
+        else
+            v1 = data.f_val[m, c_pol1]
+            v2 = data.f_val[m, c_pol2]
+            if isfinite(v1) || isfinite(v2)
+                dx_p, dy_p = _grad_stencil_2d(xs, ys, u, v)
+                if isfinite(v1)
+                    sc1 = -psi_scale / u
+                    push!(
+                        b_pol_stencils,
+                        _make_stencil([(idx, sc1 * w) for (idx, w) in dy_p]),
+                    )
+                    push!(b_pol_targets, v1)
+                    push!(b_pol_inv_sig, inv(scales.f_unc[m, c_pol1]))
+                end
+                if isfinite(v2)
+                    sc2 = psi_scale / u
+                    push!(
+                        b_pol_stencils,
+                        _make_stencil([(idx, sc2 * w) for (idx, w) in dx_p]),
+                    )
+                    push!(b_pol_targets, v2)
+                    push!(b_pol_inv_sig, inv(scales.f_unc[m, c_pol2]))
+                end
             end
-        end
-        vt = data.f_val[m, c_tor]
-        if isfinite(vt) && (toroidal_mode === :Bz || toroidal_mode === :F)
-            push!(b_tor_stencils, _interp_stencil_2d(xs, ys, u, v))
-            push!(b_tor_targets, vt)
-            push!(b_tor_inv_sig, inv(scales.f_unc[m, c_tor]))
-            push!(b_tor_inv_R, geom === :planar ? one(T) : inv(u))
+            vt = data.f_val[m, c_tor]
+            if isfinite(vt) && toroidal_mode === :F
+                push!(b_tor_grad, empty_stencil)
+                push!(b_tor_stencils, _interp_stencil_2d(xs, ys, u, v))
+                push!(b_tor_fac, scales.F0 / u)
+                push!(b_tor_targets, vt)
+                push!(b_tor_inv_sig, inv(scales.f_unc[m, c_tor]))
+            end
         end
     end
 
@@ -781,7 +821,7 @@ function _build_flux2d_ctx(
     for m in eachindex(b_pol_targets)
         row += 1
         inv_s = b_pol_inv_sig[m]
-        _push_pairs!(lin_I, lin_J, lin_V, row, b_pol_stencils[m], inv_s * b_pol_scale[m])
+        _push_pairs!(lin_I, lin_J, lin_V, row, b_pol_stencils[m], inv_s)
         push!(lin_rhs, inv_s * b_pol_targets[m])
     end
     for m in eachindex(dir_lin_targets)
@@ -896,7 +936,7 @@ function _build_flux2d_ctx(
         n_p_active, n_f_active, p_has_const, offset_p, offset_f, n_unknowns,
         scales, w_pde, w_smooth, w_prof, w_gauge, n_int, n_smooth, use_gauge,
         b_pol_inv_sig, dir_lin_inv_sig, psi_inv_sig, j_inv_sig,
-        b_tor_stencils, b_tor_targets, b_tor_inv_sig, b_tor_inv_R,
+        b_tor_grad, b_tor_stencils, b_tor_targets, b_tor_inv_sig, b_tor_fac,
         dir_nl_grad, dir_nl_val, dir_nl_tor_fac, dir_nl_targets, dir_nl_inv_sig,
         p_stencils, p_targets, p_inv_sig,
         static_rows, n_res, lin_I, lin_J, lin_V, lin_rhs,
@@ -995,14 +1035,9 @@ function _odil_eval_residual!(r::Vector{T}, z::Vector{T}, ctx::_Flux2DCtx{T}) wh
                 (inv_hx2 - dR_fac) * z[_odil_grid_idx(i + 1, j, n1)]
             _, p1, _ = _eval_p_source(ctx, z, u)
             ff = zero(T)
-            if !ctx.vacuum
-                if ctx.toroidal_mode === :F
-                    f0, f1, _ = _eval_f_source(ctx, z, u)
-                    ff = F_fac_axi * f0 * f1
-                elseif ctx.toroidal_mode === :FFprime
-                    g0, _, _ = _eval_f_source(ctx, z, u)
-                    ff = sc_.G0 * g0
-                end
+            if !ctx.vacuum && ctx.toroidal_mode === :F
+                f0, f1, _ = _eval_f_source(ctx, z, u)
+                ff = F_fac_axi * f0 * f1
             end
             r[row] = ctx.w_pde * (sc_.L0 / (R * sc_.B0)) *
                 (sc_.psi_scale * lap + (R^2 * p_fac_planar) * p1 + ff)
@@ -1014,7 +1049,7 @@ function _odil_eval_residual!(r::Vector{T}, z::Vector{T}, ctx::_Flux2DCtx{T}) wh
         row += 1
         u = _eval_stencil(ctx.b_tor_stencils[m], z)
         f0, _, _ = _eval_f_source(ctx, z, u)
-        pred = geom === :planar ? sc_.B0 * f0 : sc_.F0 * ctx.b_tor_inv_R[m] * f0
+        pred = _eval_stencil(ctx.b_tor_grad[m], z) + ctx.b_tor_fac[m] * f0
         r[row] = ctx.b_tor_inv_sig[m] * (pred - ctx.b_tor_targets[m])
     end
 
@@ -1111,29 +1146,16 @@ function _odil_eval_residual_and_jacobian!(
             r_p_fac = R^2 * p_fac_planar
             ff = zero(T)
             dff_du = zero(T)
-            if !ctx.vacuum
-                if ctx.toroidal_mode === :F
-                    f0, f1, f2 = _eval_f_source(ctx, z, u)
-                    ff = F_fac_axi * f0 * f1
-                    dff_du = F_fac_axi * (f1 * f1 + f0 * f2)
-                    df_sc = sc * F_fac_axi
-                    for k in 1:ctx.n_f_active
-                        val = df_sc * (ctx.cb_vals_f[k] * f1 + f0 * ctx.cb_d1_f[k])
-                        iszero(val) || (
-                            push!(I, row); push!(J, ctx.offset_f + k); push!(V, val)
-                        )
-                    end
-                elseif ctx.toroidal_mode === :FFprime
-                    g0, g1, _ = _eval_f_source(ctx, z, u)
-                    ff = sc_.G0 * g0
-                    dff_du = sc_.G0 * g1
-                    dg_sc = sc * sc_.G0
-                    for k in 1:ctx.n_f_active
-                        val = dg_sc * ctx.cb_vals_f[k]
-                        iszero(val) || (
-                            push!(I, row); push!(J, ctx.offset_f + k); push!(V, val)
-                        )
-                    end
+            if !ctx.vacuum && ctx.toroidal_mode === :F
+                f0, f1, f2 = _eval_f_source(ctx, z, u)
+                ff = F_fac_axi * f0 * f1
+                dff_du = F_fac_axi * (f1 * f1 + f0 * f2)
+                df_sc = sc * F_fac_axi
+                for k in 1:ctx.n_f_active
+                    val = df_sc * (ctx.cb_vals_f[k] * f1 + f0 * ctx.cb_d1_f[k])
+                    iszero(val) || (
+                        push!(I, row); push!(J, ctx.offset_f + k); push!(V, val)
+                    )
                 end
             end
             r[row] = sc * (sc_.psi_scale * lap + r_p_fac * p1 + ff)
@@ -1169,12 +1191,15 @@ function _odil_eval_residual_and_jacobian!(
     row = ctx.row_tor_start - 1
     for m in eachindex(ctx.b_tor_targets)
         row += 1
+        gst = ctx.b_tor_grad[m]
         st = ctx.b_tor_stencils[m]
+        fac = ctx.b_tor_fac[m]
+        inv_s = ctx.b_tor_inv_sig[m]
         u = _eval_stencil(st, z)
         f0, f1, _ = _eval_f_source(ctx, z, u)
-        fac = geom === :planar ? sc_.B0 : sc_.F0 * ctx.b_tor_inv_R[m]
-        inv_s = ctx.b_tor_inv_sig[m]
-        r[row] = inv_s * (fac * f0 - ctx.b_tor_targets[m])
+        pred = _eval_stencil(gst, z) + fac * f0
+        r[row] = inv_s * (pred - ctx.b_tor_targets[m])
+        _push_pairs!(I, J, V, row, gst, inv_s)
         _push_pairs!(I, J, V, row, st, inv_s * fac * f1)
         df_fac = inv_s * fac
         @inbounds for k in 1:ctx.n_f_active
@@ -1251,12 +1276,12 @@ end
 function _flux2d_warm_start(
         state::FluxGrid2D{T},
         vacuum::Bool,
+        toroidal_mode::Symbol,
         L0::T,
         B0::T,
         R_mid::T,
         p0::T,
         F0::T,
-        G0::T,
         scale_ratio::T,
         solver::ODILSolver,
         data,
@@ -1266,10 +1291,11 @@ function _flux2d_warm_start(
         j_unc::Vector{T},
     ) where {T}
     psi_scale_tmp = max(R_mid * B0 * L0, eps(T))
+    ws_f_deg = toroidal_mode === :none ? -1 : 0
     sc_lin = _Flux2DScales{T}(
-        L0, B0, R_mid, p0, F0, G0,
+        L0, B0, R_mid, p0, F0,
         zero(T), psi_scale_tmp, scale_ratio, zero(T),
-        :none, false, vacuum, vacuum ? 0 : 1, -1,
+        toroidal_mode, false, vacuum, vacuum ? 0 : 1, ws_f_deg,
         f_unc, d_unc, fl_unc, T[], j_unc,
     )
     ctx_lin = _build_flux2d_ctx(state, :warm_start, sc_lin, solver, data)
@@ -1286,7 +1312,9 @@ function _flux2d_warm_start(
     psi_init = reshape(sol[1:ctx_lin.n_psi], n1, n2) .* psi_scale_tmp
     c1_phys = (!vacuum && ctx_lin.n_p_active > 0) ?
         sol[ctx_lin.offset_p + 1] * (p0 / psi_scale_tmp) : nothing
-    return psi_init, c1_phys
+    f0_init = ctx_lin.n_f_active > 0 ?
+        sol[ctx_lin.offset_f + 1] * (toroidal_mode === :Bz ? B0 : F0) : nothing
+    return psi_init, c1_phys, f0_init
 end
 
 function _odil_prepare(
@@ -1296,6 +1324,14 @@ function _odil_prepare(
         solver::ODILSolver,
         initial_state,
     ) where {T}
+    if physics isa VacuumModel && any(o -> o isa PressureObservations, observations)
+        throw(
+            ArgumentError(
+                "PressureObservations is not supported with VacuumModel; " *
+                    "use GradShafranovModel instead"
+            )
+        )
+    end
     data = _collect_flux2d_obs(state0, observations)
     geom = state0.geometry
     xmin, xmax, ymin, ymax = state0.domain
@@ -1306,7 +1342,6 @@ function _odil_prepare(
     B0 = isempty(b_fin) ? one(T) : max(norm(b_fin) / sqrt(T(length(b_fin))), T(1.0e-15))
     p0 = B0^2 / T(μ₀)
     F0 = R_mid * B0
-    G0 = R_mid * B0^2 / L0
     psi_char = max(R_mid * B0 * L0, eps(T))
 
     f_unc = _flatten_unc_matrix(
@@ -1358,18 +1393,21 @@ function _odil_prepare(
     physics_name = vacuum ? :vacuum : :grad_shafranov
     has_pressure = !isempty(data.p_val)
     c_tor = geom === :planar ? 3 : 2
-    has_tor_data = any(isfinite, view(data.f_val, :, c_tor)) || any(
+    has_tor_field = if geom === :planar
+        any(axes(data.f_val, 1)) do m
+            any(k -> isfinite(data.f_val[m, k]) && abs(state0.frame[k, 3]) > eps(T), 1:3)
+        end
+    else
+        any(isfinite, view(data.f_val, :, 2))
+    end
+    has_tor_data = has_tor_field || any(
         m -> isfinite(data.d_val[m]) && abs(data.d_dir[m, c_tor]) > eps(T),
         eachindex(data.d_val),
     )
     p_deg = vacuum ? 0 : physics.pressure_degree
     axial_deg_req = vacuum ? (has_tor_data ? 0 : -1) : physics.axial_degree
-    toroidal_mode = if geom === :planar
-        (has_tor_data || axial_deg_req >= 0) ? :Bz : :none
-    elseif has_tor_data
-        :F
-    elseif !vacuum && axial_deg_req >= 0
-        :FFprime
+    toroidal_mode = if has_tor_data && axial_deg_req >= 0
+        geom === :planar ? :Bz : :F
     else
         :none
     end
@@ -1390,6 +1428,7 @@ function _odil_prepare(
     xs_0 = range(xmin, xmax; length = n1_0)
     ys_0 = range(ymin, ymax; length = n2_0)
     c1_phys = nothing
+    f0_init = nothing
     psi_init = if init_flux isa AbstractMatrix
         xs_in = range(xmin, xmax; length = size(init_flux, 1))
         ys_in = range(ymin, ymax; length = size(init_flux, 2))
@@ -1397,26 +1436,40 @@ function _odil_prepare(
     elseif init_flux !== nothing
         [T(init_flux(u, v)) for u in xs_0, v in ys_0]
     else
-        psi_ws, c1_phys = _flux2d_warm_start(
-            state0, vacuum, L0, B0, R_mid, p0, F0, G0,
+        psi_ws, c1_phys, f0_init = _flux2d_warm_start(
+            state0, vacuum, toroidal_mode, L0, B0, R_mid, p0, F0,
             scale_ratio, solver, data, f_unc, d_unc, fl_unc, j_unc,
         )
         psi_ws
     end
+    all(isfinite, psi_init) ||
+        throw(ArgumentError("initial_state flux must be finite"))
 
+    if init_off !== nothing
+        isfinite(init_off) ||
+            throw(ArgumentError("initial_state flux_offset must be finite"))
+    end
+    if init_sc !== nothing
+        isfinite(init_sc) && init_sc > 0 ||
+            throw(ArgumentError("initial_state flux_scale must be finite and positive"))
+    end
     psi_offset, psi_scale = if init_off !== nothing && init_sc !== nothing
         T(init_off), T(init_sc)
     else
         pmin, pmax = extrema(psi_init)
-        off = (pmin + pmax) / T(2)
-        sc = max((pmax - pmin) / T(2), psi_char * T(1.0e-8)) * T(1.1)
+        off = init_off === nothing ? (pmin + pmax) / T(2) : T(init_off)
+        sc = if init_sc === nothing
+            max((pmax - pmin) / T(2), psi_char * T(1.0e-8)) * T(1.1)
+        else
+            T(init_sc)
+        end
         off, sc
     end
     ic0, jc0 = cld(n1_0, 2), cld(n2_0, 2)
     gauge_val = (psi_init[ic0, jc0] - psi_offset) / psi_scale
 
     scales = _Flux2DScales{T}(
-        L0, B0, R_mid, p0, F0, G0, psi_offset, psi_scale, scale_ratio, gauge_val,
+        L0, B0, R_mid, p0, F0, psi_offset, psi_scale, scale_ratio, gauge_val,
         toroidal_mode, has_pressure, vacuum, p_deg, f_deg,
         f_unc, d_unc, fl_unc, p_unc, j_unc,
     )
@@ -1446,14 +1499,32 @@ function _odil_prepare(
 
     if init_f !== nothing && ctx0.n_f_active > 0
         if_ = T.(init_f)
-        f_sc = toroidal_mode === :Bz ? B0 : (toroidal_mode === :F ? F0 : G0)
+        f_sc = toroidal_mode === :Bz ? B0 : F0
         len = min(ctx0.n_f_active, length(if_))
         z0[(ctx0.offset_f + 1):(ctx0.offset_f + len)] .= if_[1:len] ./ f_sc
+    elseif f0_init !== nothing && ctx0.n_f_active > 0
+        f_sc = toroidal_mode === :Bz ? B0 : F0
+        z0[ctx0.offset_f + 1] = f0_init / f_sc
     elseif (toroidal_mode === :Bz || toroidal_mode === :F) && ctx0.n_f_active > 0
-        tor_fin = T[
-            data.f_val[m, c_tor] * (geom === :planar ? one(T) : data.f_pos[m, 1])
-                for m in axes(data.f_pos, 1) if isfinite(data.f_val[m, c_tor])
-        ]
+        tor_fin = if geom === :planar
+            T[
+                sum(
+                    state0.frame[k, 3] * data.f_val[m, k]
+                        for k in 1:3 if abs(state0.frame[k, 3]) > eps(T)
+                )
+                    for m in axes(data.f_val, 1)
+                    if all(
+                        k -> abs(state0.frame[k, 3]) <= eps(T) ||
+                        isfinite(data.f_val[m, k]),
+                        1:3,
+                    )
+            ]
+        else
+            T[
+                data.f_val[m, 2] * data.f_pos[m, 1]
+                    for m in axes(data.f_pos, 1) if isfinite(data.f_val[m, 2])
+            ]
+        end
         if !isempty(tor_fin)
             f_sc = toroidal_mode === :Bz ? B0 : F0
             z0[ctx0.offset_f + 1] = sum(tor_fin) / (T(length(tor_fin)) * f_sc)
@@ -1510,10 +1581,8 @@ function _extract_flux2d_profiles(z::Vector{T}, ctx::_Flux2DCtx{T}) where {T}
         T[]
     elseif ctx.toroidal_mode === :Bz
         sc_.B0 .* z[(ctx.offset_f + 1):(ctx.offset_f + ctx.n_f_active)]
-    elseif ctx.toroidal_mode === :F
-        sc_.F0 .* z[(ctx.offset_f + 1):(ctx.offset_f + ctx.n_f_active)]
     else
-        sc_.G0 .* z[(ctx.offset_f + 1):(ctx.offset_f + ctx.n_f_active)]
+        sc_.F0 .* z[(ctx.offset_f + 1):(ctx.offset_f + ctx.n_f_active)]
     end
     return p_coeffs, f_coeffs
 end
