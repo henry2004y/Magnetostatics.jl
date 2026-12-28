@@ -17,12 +17,19 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
+[weakdeps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+
 [sources]
 MagnetostaticsCore = {path = "lib/MagnetostaticsCore"}
+
+[extensions]
+MagnetostaticsForwardDiffExt = "ForwardDiff"
 
 [compat]
 Bessels = "0.2"
 FFTW = "1.10"
+ForwardDiff = "0.10, 1"
 LinearAlgebra = "1"
 LinearSolve = "5"
 MagnetostaticsCore = "0.3"

@@ -31,6 +31,8 @@ end
     @testset "Spacecraft Grad-Shafranov reconstruction" include("test_grad_shafranov.jl")
     @testset "ODIL solver" include("test_odil.jl")
     @testset "ODIL 3D solver" include("test_odil_3d.jl")
+    @testset "ODIL Laplace covariance" include("test_odil_covariance.jl")
+    @testset "ODIL CustomPDEModel" include("test_odil_custom_pde.jl")
     @testset "Topology and covariance" include("test_topology.jl")
     @testset "FieldTracer integration" include("test_fieldtracer.jl")
     @testset "ForwardDiff" include("test_forwarddiff.jl")

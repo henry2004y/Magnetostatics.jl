@@ -49,7 +49,7 @@ export FieldObservations, DirectionalObservations, FluxObservations,
 export FluxGrid2D, FluxField2D, VacuumModel, GradShafranovModel
 export ScalarPotentialGrid3D, ScalarPotentialField3D, scalar_potential
 export VectorPotentialGrid3D, VectorPotentialField3D
-export ForceFreeModel
+export ForceFreeModel, CustomPDEModel
 export flux_function, thermal_pressure
 # Core methods
 export vector_potential, field_and_potential, evaluate!, current_density,
