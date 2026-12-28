@@ -265,7 +265,7 @@ bdy_rz = reduce(
 psi_bdy = [poloidal_flux(eq, SVector(r[1], 0.0, r[2])) for r in eachrow(bdy_rz)]
 p_prime = -(2 * eq.psi0 * (1 + inv(eq.kappa^2))) / (Magnetostatics.μ₀ * eq.R0^4)
 p_tok = [
-    1.0e5 + p_prime * poloidal_flux(eq, SVector(r[1], 0.0, r[2]))
+    1.0e6 + p_prime * poloidal_flux(eq, SVector(r[1], 0.0, r[2]))
         for r in eachrow(pts_rz)
 ]
 sigma_p_tok = 1.0e3
