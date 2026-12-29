@@ -227,3 +227,28 @@ scatter!(ax, [Point3f(R_MP, 0, 0)], color=:red, markersize=10, label="Standoff")
 fig
 ```
 
+## 5. Foreshock ULF Waves
+
+To add divergence-free foreshock magnetic field perturbations upstream of the quasi-parallel bow shock, construct a [`ForeshockField`](@ref) matched to the magnetosphere's bow shock geometry and IMF and compose it additively:
+
+```julia
+bs = ParaboloidBowShock(; standoff = R_BS, curvature = 2 * 1.17 * R_BS, thickness = D_BS)
+fs = ForeshockField(;
+    bow_shock = bs,
+    imf = SA[4.0, -4.0, -1.0],
+    v_sw = SA[-400.0 / 6371.2, 0.0, 0.0],
+    wavelength = 2.5,
+    relative_amplitude = 0.5,
+    n_modes = 8,
+    steepening = 0.0,
+)
+
+mag_fs = mag_model + fs
+
+# Snapshot at time t for time-dependent particle tracing
+mag_fs_t = Magnetostatics.at(mag_fs, 10.0)
+B_t = mag_fs_t(SVector(15.0, -5.0, 0.0))
+```
+
+Because `ForeshockField` modulates a bounded Coulomb-gauge wave vector potential by a smooth envelope ``w_{\mathrm{fs}}(\mathbf{r})``, the composed field ``\mathbf{B}_{\text{total}} = \mathbf{B}_{\text{mag}} + \mathbf{B}_{\mathrm{fs}}`` remains strictly divergence-free everywhere and supports `ForwardDiff` and `vector_potential`. For an analytical magnetosphere using [`AnalyticalMagnetosphere`](@ref)'s hyperboloid shock directly, call `ForeshockField(mag_model; ...)`. Note that `AnalyticalMagnetosphere`'s default `bs_flaring = 0.04` is relatively flat; increasing `bs_flaring` (or passing a [`ParaboloidBowShock`](@ref)) yields a stronger dawn-dusk contrast between the quasi-parallel and quasi-perpendicular shock.
+

@@ -98,3 +98,24 @@ fig
 ```
 
 This visualization showcases the combined effect of the Earth's tilted internal dipole field embedded within the solar-wind driven external current systems. Unlike the simple analytical models, the nightside tail field here strongly depends on the specific IMF conditions and dynamic pressure provided to the `T96` model.
+
+## Adding Magnetosheath, Bow Shock, and Foreshock
+
+Empirical magnetospheric models such as `T96` are only defined inside the magnetopause. To extend `empirical_B_field` across the magnetosheath, bow shock, and upstream foreshock with empirical Shue (1998) magnetopause, Jelínek (2012) bow shock, Kobel & Flückiger (1994) potential-flow magnetosheath, and Takahashi/Le & Russell ULF wave scaling, wrap it in [`GlobalMagnetosphere`](@ref):
+
+```julia
+using Magnetostatics
+
+gm = GlobalMagnetosphere(
+    empirical_B_field;
+    pdyn = pdyn,
+    imf = SA[4.0, byimf, bzimf],
+    v_sw = 400.0,
+    units = :RE_nT,
+)
+
+# Upstream quasi-parallel foreshock evaluation at time t = 15.0 s
+B_fs = gm(SVector(16.0, -5.0, 0.0), 15.0)
+```
+
+Because `IGRF + T96` does not define `vector_potential`, `GlobalMagnetosphere` automatically selects direct ``\mathbf{B}``-blending across the thin magnetopause transition layer (`potential_blend = false`) while keeping the magnetosheath, bow shock, and foreshock strictly divergence-free via their vector potentials.

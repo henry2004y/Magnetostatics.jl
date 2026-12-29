@@ -9,7 +9,7 @@ specified sources or potentials, and **inverse reconstruction** from measurement
 |:--|:--|
 | Compute a field from known sources, currents, or model parameters | [Forward methods](@ref forward_methods) |
 | Reconstruct a field from spatial probes or a spacecraft crossing | [Inverse methods](@ref inverse_methods) |
-| Compare axisymmetric, general 3D, and spacecraft GSR assumptions | [Choosing an inverse method](@ref inverse_methods) |
+| Compare axisymmetric, general 3D, spacecraft GSR, and ODIL assumptions | [Choosing an inverse method](@ref inverse_methods) |
 | Compute field geometry or guiding-center drift diagnostics | [Magnetic geometry](examples/magnetic_geometry.md) |
 | Look up types, keyword arguments, or supported operations | [API reference](api.md) |
 
@@ -62,6 +62,7 @@ Pages = [
     "inverse/axisymmetric.md",
     "inverse/three_dimensional.md",
     "inverse/grad_shafranov.md",
+    "inverse/odil.md",
     "api.md",
 ]
 Depth = 2

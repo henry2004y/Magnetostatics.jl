@@ -325,6 +325,51 @@ function solve(::VectorPotential, f::AnalyticalMagnetosphere, r)
         (1 - w_mp) * outer_potential(f, r_vec, dist_mp)
 end
 
+function solve(::VectorPotential, fs::ForeshockField{N, BS, T}, r) where {N, BS, T}
+    @boundscheck length(r) >= 3 ||
+        throw(ArgumentError("Input must have at least 3 elements."))
+    FT = _promote_float(T, r)
+    @inbounds r_vec = SVector{3, FT}(r[1], r[2], r[3])
+    w = _foreshock_envelope(fs, r_vec)
+    return w * _eval_waves_A(fs.modes, fs.steepening, r_vec, zero(FT))
+end
+
+function solve(::VectorPotential, kf::KobelFluckigerMagnetosheath{T}, r) where {T}
+    @boundscheck length(r) >= 3 ||
+        throw(ArgumentError("Input must have at least 3 elements."))
+    FT = _promote_float(T, r)
+    @inbounds Ax, Ay, Az = _kf_potential_impl(kf, FT(r[1]), FT(r[2]), FT(r[3]), FT)
+    return SVector{3, FT}(Ax, Ay, Az)
+end
+
+function solve(
+        ::VectorPotential, gm::GlobalMagnetosphere{true, IN, IMF, SH, FS, BS, T}, r
+    ) where {IN, IMF, SH, FS, BS, T}
+    @boundscheck length(r) >= 3 ||
+        throw(ArgumentError("Input must have at least 3 elements."))
+    FT = _promote_float(T, r)
+    @inbounds r_vec = SVector{3, FT}(r[1], r[2], r[3])
+    rc = FT(gm.mp_curvature)
+    dist_mp = r_vec[1] - FT(gm.mp_standoff) + (r_vec[2]^2 + r_vec[3]^2) / (2 * rc)
+    w_mp, _ = tanh_weight(dist_mp, FT(gm.mp_thickness))
+    dist_bs, _ = _bs_dist_and_grad(gm.bow_shock, r_vec)
+    w_bs, _ = tanh_weight(dist_bs, FT(gm.bow_shock.thickness))
+    A_imf = vector_potential(gm.imf_field, r_vec)
+    A_sh = vector_potential(gm.sheath_field, r_vec)
+    A_out = w_bs * A_sh + (one(FT) - w_bs) * A_imf
+    A_in = vector_potential(gm.inner_field, r_vec)
+    return w_mp * A_in + (one(FT) - w_mp) * A_out + vector_potential(gm.foreshock, r_vec)
+end
+
+function solve(::VectorPotential, ::GlobalMagnetosphere{false}, r)
+    throw(
+        ArgumentError(
+            "vector_potential is unavailable for GlobalMagnetosphere when " *
+                "potential_blend == false (inner_field lacks vector_potential)."
+        )
+    )
+end
+
 """
     solve(solver::VectorPotential, field::NullField, r)
 
@@ -412,7 +457,8 @@ const _MagnetostaticsPotentialTarget = Union{
     FadeevIsland, GuideFieldHarrisSheet, MagneticMirror, MagneticBottle,
     ZPinch, TaylorState, ScrewPinch, SolovevEquilibrium, GoldHoyleFluxTube,
     ParkerSpiral, FLARECoils, Solenoid, AntiHelmholtzCoil, SphereMagnet,
-    CylinderMagnet, AnalyticalMagnetosphere,
+    CylinderMagnet, AnalyticalMagnetosphere, ForeshockField,
+    KobelFluckigerMagnetosheath, GlobalMagnetosphere,
 }
 
 @inline function vector_potential(field::_MagnetostaticsPotentialTarget, r)

@@ -74,6 +74,10 @@ export cylinder_mesh, in_chamber, chamber_outline, surface_current_density,
     solve_eddy_currents, wall_time_constants, wall_currents, ohmic_power, magnetic_energy
 # Specialized models and configurations
 export AnalyticalMagnetosphere, draped_imf_field,
+    AbstractBowShock, ParaboloidBowShock, HyperboloidBowShock, bow_shock,
+    jelinek_bow_shock, shue_magnetopause, ulf_wave_frequency,
+    ForeshockWaveMode, ForeshockField, empirical_foreshock,
+    KobelFluckigerMagnetosheath, GlobalMagnetosphere,
     MagneticMirror, MagneticBottle, getB_mirror, getB_bottle,
     TokamakCoils, TokamakProfile, getB_tokamak_coil, getB_tokamak_profile,
     ZPinch, getB_zpinch,

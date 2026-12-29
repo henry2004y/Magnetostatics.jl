@@ -73,6 +73,18 @@ ScrewPinch
 FLARECoils
 ParkerSpiral
 AnalyticalMagnetosphere
+AbstractBowShock
+ParaboloidBowShock
+HyperboloidBowShock
+bow_shock
+jelinek_bow_shock
+shue_magnetopause
+ulf_wave_frequency
+ForeshockWaveMode
+ForeshockField
+empirical_foreshock
+KobelFluckigerMagnetosheath
+GlobalMagnetosphere
 getB_loop
 getB_mirror
 getB_bottle
@@ -148,6 +160,9 @@ reconstruct_grad_shafranov
 ```
 
 ### Optimizing a Discrete Loss (ODIL)
+
+See the [ODIL method guide](@ref inverse_odil) and [ODIL worked demo](@ref odil_example)
+for problem construction, physics models, custom PDEs, and Laplace uncertainty.
 
 ```@docs
 AbstractODILState

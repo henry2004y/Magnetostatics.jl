@@ -35,6 +35,7 @@ end
     @testset "ODIL Laplace covariance" include("test_odil_covariance.jl")
     @testset "ODIL CustomPDEModel" include("test_odil_custom_pde.jl")
     @testset "Topology and covariance" include("test_topology.jl")
+    @testset "Foreshock" include("test_foreshock.jl")
     @testset "FieldTracer integration" include("test_fieldtracer.jl")
     @testset "ForwardDiff" include("test_forwarddiff.jl")
 end
