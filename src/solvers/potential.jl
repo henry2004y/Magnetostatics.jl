@@ -603,6 +603,61 @@ function _copy_boundary_faces!(A, boundary, nx::Int, ny::Int, nz::Int)
     return A
 end
 
+function _solve_poisson_dst_component!(
+        A::Array{FT, 4}, buf::Array{FT, 3}, plan, J, boundary, c::Int,
+        nx::Int, ny::Int, nz::Int, nix::Int, niy::Int, niz::Int,
+        inv_dx2::FT, inv_dy2::FT, inv_dz2::FT,
+        lx::Vector{FT}, ly::Vector{FT}, lz::Vector{FT},
+        norm_fac::FT, mu0::FT
+    ) where {FT}
+    @inbounds for k in 1:niz, j in 1:niy, i in 1:nix
+        val = mu0 * FT(J[c, i + 1, j + 1, k + 1])
+        if boundary !== nothing
+            i == 1 && (val += inv_dx2 * FT(boundary[c, 1, j + 1, k + 1]))
+            i == nix && (val += inv_dx2 * FT(boundary[c, nx, j + 1, k + 1]))
+            j == 1 && (val += inv_dy2 * FT(boundary[c, i + 1, 1, k + 1]))
+            j == niy && (val += inv_dy2 * FT(boundary[c, i + 1, ny, k + 1]))
+            k == 1 && (val += inv_dz2 * FT(boundary[c, i + 1, j + 1, 1]))
+            k == niz && (val += inv_dz2 * FT(boundary[c, i + 1, j + 1, nz]))
+        end
+        buf[i, j, k] = val
+    end
+    plan * buf
+    @inbounds for k in 1:niz
+        lzk = lz[k]
+        for j in 1:niy
+            lyjk = ly[j] + lzk
+            for i in 1:nix
+                buf[i, j, k] *= norm_fac / (lx[i] + lyjk)
+            end
+        end
+    end
+    plan * buf
+    @inbounds A[c, 2:(nx - 1), 2:(ny - 1), 2:(nz - 1)] .= buf
+    return nothing
+end
+
+@noinline function _solve_poisson_dst_threaded!(
+        A::Array{FT, 4}, J, boundary,
+        nx::Int, ny::Int, nz::Int, nix::Int, niy::Int, niz::Int,
+        inv_dx2::FT, inv_dy2::FT, inv_dz2::FT,
+        lx::Vector{FT}, ly::Vector{FT}, lz::Vector{FT},
+        norm_fac::FT, mu0::FT
+    ) where {FT}
+    bufs = ntuple(_ -> Array{FT, 3}(undef, nix, niy, niz), 3)
+    plans = ntuple(
+        c -> FFTW.plan_r2r!(bufs[c], FFTW.RODFT00; num_threads = 1), 3
+    )
+    Threads.@threads for c in 1:3
+        _solve_poisson_dst_component!(
+            A, bufs[c], plans[c], J, boundary, c,
+            nx, ny, nz, nix, niy, niz,
+            inv_dx2, inv_dy2, inv_dz2, lx, ly, lz, norm_fac, mu0
+        )
+    end
+    return A
+end
+
 function _solve_poisson_dst!(
         A::Array{FT, 4}, J, boundary, xs, ys, zs, nx::Int, ny::Int, nz::Int
     ) where {FT}
@@ -615,34 +670,36 @@ function _solve_poisson_dst!(
     norm_fac = inv(FT(8) * (nx - 1) * (ny - 1) * (nz - 1))
     mu0 = FT(μ₀)
 
+    if _use_threads(nix * niy * niz, 512)
+        return _solve_poisson_dst_threaded!(
+            A, J, boundary, nx, ny, nz, nix, niy, niz,
+            inv_dx2, inv_dy2, inv_dz2, lx, ly, lz, norm_fac, mu0
+        )
+    end
     buf = Array{FT, 3}(undef, nix, niy, niz)
     plan = FFTW.plan_r2r!(buf, FFTW.RODFT00)
-
     for c in 1:3
-        @inbounds for k in 1:niz, j in 1:niy, i in 1:nix
-            val = mu0 * FT(J[c, i + 1, j + 1, k + 1])
-            if boundary !== nothing
-                i == 1 && (val += inv_dx2 * FT(boundary[c, 1, j + 1, k + 1]))
-                i == nix && (val += inv_dx2 * FT(boundary[c, nx, j + 1, k + 1]))
-                j == 1 && (val += inv_dy2 * FT(boundary[c, i + 1, 1, k + 1]))
-                j == niy && (val += inv_dy2 * FT(boundary[c, i + 1, ny, k + 1]))
-                k == 1 && (val += inv_dz2 * FT(boundary[c, i + 1, j + 1, 1]))
-                k == niz && (val += inv_dz2 * FT(boundary[c, i + 1, j + 1, nz]))
-            end
-            buf[i, j, k] = val
-        end
-        plan * buf
-        @inbounds for k in 1:niz
-            lzk = lz[k]
-            for j in 1:niy
-                lyjk = ly[j] + lzk
-                for i in 1:nix
-                    buf[i, j, k] *= norm_fac / (lx[i] + lyjk)
-                end
-            end
-        end
-        plan * buf
-        @inbounds A[c, 2:(nx - 1), 2:(ny - 1), 2:(nz - 1)] .= buf
+        _solve_poisson_dst_component!(
+            A, buf, plan, J, boundary, c,
+            nx, ny, nz, nix, niy, niz,
+            inv_dx2, inv_dy2, inv_dz2, lx, ly, lz, norm_fac, mu0
+        )
+    end
+    return A
+end
+
+@noinline function _solve_poisson_krylov_threaded!(
+        A::Array{FT, 4}, solver::PoissonSolver, J, boundary,
+        nx::Int, ny::Int, nz::Int, n::Int,
+        inv_dx2::FT, inv_dy2::FT, inv_dz2::FT, diag_val::FT, mu0::FT
+    ) where {FT}
+    Threads.@threads for c in 1:3
+        b_c = Vector{FT}(undef, n)
+        _fill_poisson_rhs!(
+            b_c, J, boundary, c, nx, ny, nz, inv_dx2, inv_dy2, inv_dz2, diag_val, mu0
+        )
+        sol = LinearSolve.solve(LinearProblem(solver.L, b_c), solver.alg)
+        @inbounds A[c, :, :, :] .= reshape(sol.u, nx, ny, nz)
     end
     return A
 end
@@ -684,6 +741,13 @@ function solve(
     diag_val = 2 * (inv_dx2 + inv_dy2 + inv_dz2)
     mu0 = FT(μ₀)
     n = nx * ny * nz
+    if solver.alg isa LinearSolve.KrylovJL && _use_threads(n, 512)
+        return _solve_poisson_krylov_threaded!(
+            A, solver, J, boundary, nx, ny, nz, n,
+            inv_dx2, inv_dy2, inv_dz2, diag_val, mu0
+        )
+    end
+
     b = Vector{FT}(undef, n)
 
     _fill_poisson_rhs!(
@@ -705,34 +769,13 @@ function solve(
     return A
 end
 
-"""
-    multipole_boundary(J, xs, ys, zs; order::Int = 2)
-
-Compute Dirichlet boundary values for `PoissonSolver` on the 6 grid faces from the
-multipole expansion (`order` in `0:2`) of the localized current distribution `J`.
-"""
-function multipole_boundary(
-        J::AbstractArray{T, 4}, xs::AbstractRange, ys::AbstractRange, zs::AbstractRange;
-        order::Int = 2
-    ) where {T <: Real}
-    size(J, 1) == 3 || throw(ArgumentError("First dimension of J must be 3"))
-    0 <= order <= 2 || throw(ArgumentError("order must be 0, 1, or 2"))
-    _, nx, ny, nz = size(J)
-    (length(xs) == nx && length(ys) == ny && length(zs) == nz) ||
-        throw(ArgumentError("Grid coordinate lengths must match J dimensions"))
-
-    FT = float(T)
-    dx, dy, dz = FT(step(xs)), FT(step(ys)), FT(step(zs))
-    dV = dx * dy * dz
-    xc = FT(first(xs) + last(xs)) / 2
-    yc = FT(first(ys) + last(ys)) / 2
-    zc = FT(first(zs) + last(zs)) / 2
-
-    m0 = zeros(FT, 3)
-    m1 = zeros(FT, 3, 3)
-    m2 = zeros(FT, 3, 3, 3)
-
-    @inbounds for k in 1:nz
+function _accumulate_multipole_moments!(
+        m0::Vector{FT}, m1::Matrix{FT}, m2::Array{FT, 3},
+        J, xs, ys, zs, dV::FT, xc::FT, yc::FT, zc::FT, order::Int,
+        k_range::UnitRange{Int}
+    ) where {FT}
+    nx, ny = length(xs), length(ys)
+    @inbounds for k in k_range
         rz = FT(zs[k]) - zc
         rz2 = rz * rz
         for j in 1:ny
@@ -764,32 +807,149 @@ function multipole_boundary(
             end
         end
     end
+    return nothing
+end
+
+@noinline function _multipole_moments_threaded!(
+        m0::Vector{FT}, m1::Matrix{FT}, m2::Array{FT, 3},
+        J, xs, ys, zs, dV::FT, xc::FT, yc::FT, zc::FT, order::Int, nz::Int
+    ) where {FT}
+    nchunks = min(Threads.nthreads(), nz)
+    chunks = [
+        (zeros(FT, 3), zeros(FT, 3, 3), zeros(FT, 3, 3, 3)) for _ in 1:nchunks
+    ]
+    Threads.@threads for c in 1:nchunks
+        rng = _partition_range(nz, nchunks, c)
+        c0, c1, c2 = @inbounds chunks[c]
+        _accumulate_multipole_moments!(
+            c0, c1, c2, J, xs, ys, zs, dV, xc, yc, zc, order, rng
+        )
+    end
+    for c in 1:nchunks
+        c0, c1, c2 = chunks[c]
+        m0 .+= c0
+        m1 .+= c1
+        m2 .+= c2
+    end
+    return nothing
+end
+
+@inline function _write_multipole_point!(
+        A_bc::Array{FT, 4}, Rx::FT, Ry::FT, Rz::FT,
+        m0::Vector{FT}, m1::Matrix{FT}, m2::Array{FT, 3},
+        order::Int, pref::FT, i::Int, j::Int, k::Int
+    ) where {FT}
+    r2 = Rx * Rx + Ry * Ry + Rz * Rz
+    iszero(r2) && return nothing
+    inv_r = inv(sqrt(r2))
+    inv_r3 = inv_r / r2
+    inv_r5 = inv_r3 / r2
+    @inbounds for c in 1:3
+        val = m0[c] * inv_r
+        if order >= 1
+            val += (m1[c, 1] * Rx + m1[c, 2] * Ry + m1[c, 3] * Rz) * inv_r3
+        end
+        if order >= 2
+            q = Rx * (m2[c, 1, 1] * Rx + m2[c, 1, 2] * Ry + m2[c, 1, 3] * Rz) +
+                Ry * (m2[c, 2, 1] * Rx + m2[c, 2, 2] * Ry + m2[c, 2, 3] * Rz) +
+                Rz * (m2[c, 3, 1] * Rx + m2[c, 3, 2] * Ry + m2[c, 3, 3] * Rz)
+            val += FT(0.5) * q * inv_r5
+        end
+        A_bc[c, i, j, k] = pref * val
+    end
+    return nothing
+end
+
+function _fill_multipole_face_slice!(
+        A_bc::Array{FT, 4}, xs, ys, zs, xc::FT, yc::FT, zc::FT,
+        m0::Vector{FT}, m1::Matrix{FT}, m2::Array{FT, 3},
+        order::Int, pref::FT, nx::Int, ny::Int, nz::Int, k::Int
+    ) where {FT}
+    Rz = FT(zs[k]) - zc
+    is_k_face = (k == 1 || k == nz)
+    @inbounds for j in 1:ny
+        Ry = FT(ys[j]) - yc
+        if is_k_face || j == 1 || j == ny
+            for i in 1:nx
+                Rx = FT(xs[i]) - xc
+                _write_multipole_point!(
+                    A_bc, Rx, Ry, Rz, m0, m1, m2, order, pref, i, j, k
+                )
+            end
+        else
+            for i in (1, nx)
+                Rx = FT(xs[i]) - xc
+                _write_multipole_point!(
+                    A_bc, Rx, Ry, Rz, m0, m1, m2, order, pref, i, j, k
+                )
+            end
+        end
+    end
+    return nothing
+end
+
+@noinline function _fill_multipole_faces_threaded!(
+        A_bc::Array{FT, 4}, xs, ys, zs, xc::FT, yc::FT, zc::FT,
+        m0::Vector{FT}, m1::Matrix{FT}, m2::Array{FT, 3},
+        order::Int, pref::FT, nx::Int, ny::Int, nz::Int
+    ) where {FT}
+    Threads.@threads for k in 1:nz
+        _fill_multipole_face_slice!(
+            A_bc, xs, ys, zs, xc, yc, zc, m0, m1, m2, order, pref, nx, ny, nz, k
+        )
+    end
+    return nothing
+end
+
+"""
+    multipole_boundary(J, xs, ys, zs; order::Int = 2)
+
+Compute Dirichlet boundary values for `PoissonSolver` on the 6 grid faces from the
+multipole expansion (`order` in `0:2`) of the localized current distribution `J`.
+"""
+function multipole_boundary(
+        J::AbstractArray{T, 4}, xs::AbstractRange, ys::AbstractRange, zs::AbstractRange;
+        order::Int = 2
+    ) where {T <: Real}
+    size(J, 1) == 3 || throw(ArgumentError("First dimension of J must be 3"))
+    0 <= order <= 2 || throw(ArgumentError("order must be 0, 1, or 2"))
+    _, nx, ny, nz = size(J)
+    (length(xs) == nx && length(ys) == ny && length(zs) == nz) ||
+        throw(ArgumentError("Grid coordinate lengths must match J dimensions"))
+
+    FT = float(T)
+    dx, dy, dz = FT(step(xs)), FT(step(ys)), FT(step(zs))
+    dV = dx * dy * dz
+    xc = FT(first(xs) + last(xs)) / 2
+    yc = FT(first(ys) + last(ys)) / 2
+    zc = FT(first(zs) + last(zs)) / 2
+
+    m0 = zeros(FT, 3)
+    m1 = zeros(FT, 3, 3)
+    m2 = zeros(FT, 3, 3, 3)
+    if _use_threads(nx * ny * nz, 32_768)
+        _multipole_moments_threaded!(
+            m0, m1, m2, J, xs, ys, zs, dV, xc, yc, zc, order, nz
+        )
+    else
+        _accumulate_multipole_moments!(
+            m0, m1, m2, J, xs, ys, zs, dV, xc, yc, zc, order, 1:nz
+        )
+    end
 
     A_bc = zeros(FT, 3, nx, ny, nz)
     pref = FT(μ₀) / FT(4π)
+    n_faces = 2 * (nx * ny + nx * nz + ny * nz)
 
-    @inbounds for k in 1:nz, j in 1:ny, i in 1:nx
-        (i == 1 || i == nx || j == 1 || j == ny || k == 1 || k == nz) || continue
-        Rx = FT(xs[i]) - xc
-        Ry = FT(ys[j]) - yc
-        Rz = FT(zs[k]) - zc
-        r2 = Rx * Rx + Ry * Ry + Rz * Rz
-        iszero(r2) && continue
-        inv_r = inv(sqrt(r2))
-        inv_r3 = inv_r / r2
-        inv_r5 = inv_r3 / r2
-        for c in 1:3
-            val = m0[c] * inv_r
-            if order >= 1
-                val += (m1[c, 1] * Rx + m1[c, 2] * Ry + m1[c, 3] * Rz) * inv_r3
-            end
-            if order >= 2
-                q = Rx * (m2[c, 1, 1] * Rx + m2[c, 1, 2] * Ry + m2[c, 1, 3] * Rz) +
-                    Ry * (m2[c, 2, 1] * Rx + m2[c, 2, 2] * Ry + m2[c, 2, 3] * Rz) +
-                    Rz * (m2[c, 3, 1] * Rx + m2[c, 3, 2] * Ry + m2[c, 3, 3] * Rz)
-                val += FT(0.5) * q * inv_r5
-            end
-            A_bc[c, i, j, k] = pref * val
+    if _use_threads(n_faces, 2_048)
+        _fill_multipole_faces_threaded!(
+            A_bc, xs, ys, zs, xc, yc, zc, m0, m1, m2, order, pref, nx, ny, nz
+        )
+    else
+        for k in 1:nz
+            _fill_multipole_face_slice!(
+                A_bc, xs, ys, zs, xc, yc, zc, m0, m1, m2, order, pref, nx, ny, nz, k
+            )
         end
     end
 

@@ -237,18 +237,74 @@ function solve(solver::BiotSavart, source::_BiotSavartSource, r)
     return _solve_bs(solver.bc, solver.core_radius, source, r_sv)
 end
 
+@noinline function _solve_bs_batch_threaded!(
+        B_out, solver::BiotSavart, source::_BiotSavartSource, positions, n::Int
+    )
+    Threads.@threads for i in 2:n
+        @inbounds B_out[i] = solve(solver, source, positions[i])
+    end
+    return B_out
+end
+
+function _solve_bs_batch!(
+        B_out, solver::BiotSavart, source::_BiotSavartSource, positions
+    )
+    n = length(positions)
+    if _use_threads(n, 32)
+        return _solve_bs_batch_threaded!(B_out, solver, source, positions, n)
+    end
+    for i in 2:n
+        @inbounds B_out[i] = solve(solver, source, positions[i])
+    end
+    return B_out
+end
+
+@noinline function _solve_bs_wall_batch_threaded!(
+        B_out, open_solver::BiotSavart{OpenBoundary}, source::_BiotSavartSource,
+        img::_BiotSavartSource, positions, n::Int
+    )
+    Threads.@threads for i in 2:n
+        @inbounds p = positions[i]
+        @inbounds B_out[i] = solve(open_solver, source, p) + solve(open_solver, img, p)
+    end
+    return B_out
+end
+
+function _solve_bs_wall_batch!(
+        B_out, open_solver::BiotSavart{OpenBoundary}, source::_BiotSavartSource,
+        img::_BiotSavartSource, positions
+    )
+    n = length(positions)
+    if _use_threads(n, 32)
+        return _solve_bs_wall_batch_threaded!(
+            B_out, open_solver, source, img, positions, n
+        )
+    end
+    for i in 2:n
+        @inbounds p = positions[i]
+        @inbounds B_out[i] = solve(open_solver, source, p) + solve(open_solver, img, p)
+    end
+    return B_out
+end
+
 function solve(
         solver::BiotSavart, source::_BiotSavartSource,
         positions::AbstractVector{<:AbstractVector}
     )
     isempty(positions) && return SVector{3, _source_eltype(source)}[]
+    if solver.bc isa ConductingWall
+        open_solver = BiotSavart(OpenBoundary(); core_radius = solver.core_radius)
+        img = image_source(source, solver.bc)
+        p1 = positions[1]
+        first_val = solve(open_solver, source, p1) + solve(open_solver, img, p1)
+        B_out = Vector{typeof(first_val)}(undef, length(positions))
+        B_out[1] = first_val
+        return _solve_bs_wall_batch!(B_out, open_solver, source, img, positions)
+    end
     first_val = solve(solver, source, positions[1])
     B_out = Vector{typeof(first_val)}(undef, length(positions))
     B_out[1] = first_val
-    Threads.@threads for i in 2:length(positions)
-        B_out[i] = solve(solver, source, positions[i])
-    end
-    return B_out
+    return _solve_bs_batch!(B_out, solver, source, positions)
 end
 
 # ---------------------------------------------------------------------------
@@ -293,6 +349,50 @@ function sphere_mesh(bc::ConductingSphere{T}) where {T}
     return centers, normals, tangents1, tangents2, areas
 end
 
+function _fill_sphere_bem_col!(
+        M::Matrix{T}, centers, normals, tangents1, tangents2, areas, N::Int, j::Int
+    ) where {T}
+    @inbounds begin
+        Aj = T(areas[j])
+        cj = centers[j]
+        t1j = tangents1[j]
+        t2j = tangents2[j]
+        c1 = 2j - 1
+        c2 = 2j
+        pref_j = T(μ0_4π) * Aj
+        for i in 1:N
+            i == j && continue
+            R = centers[i] - cj
+            R2 = dot(R, R)
+            R2 < 1.0e-40 && continue
+            pre = pref_j / (R2 * sqrt(R2))
+            ni = normals[i]
+            M[i, c1] = pre * dot(ni, cross(t1j, R))
+            M[i, c2] = pre * dot(ni, cross(t2j, R))
+        end
+    end
+    return nothing
+end
+
+@noinline function _sphere_bem_rhs_threaded!(b, bare, source, centers, normals, N::Int)
+    Threads.@threads for i in 1:N
+        @inbounds begin
+            B_inc = solve(bare, source, centers[i])
+            b[i] = -dot(normals[i], B_inc)
+        end
+    end
+    return b
+end
+
+@noinline function _sphere_bem_mat_threaded!(
+        M, centers, normals, tangents1, tangents2, areas, N::Int
+    )
+    Threads.@threads for j in 1:N
+        _fill_sphere_bem_col!(M, centers, normals, tangents1, tangents2, areas, N, j)
+    end
+    return M
+end
+
 """
     compute_surface_current(bc::ConductingSphere, source) -> SurfaceCurrentMesh
 
@@ -311,24 +411,23 @@ function compute_surface_current(
     bare = BiotSavart()
 
     b = Vector{T}(undef, N)
-    for i in 1:N
-        B_inc = solve(bare, source, centers[i])
-        b[i] = -dot(normals[i], B_inc)
+    if _use_threads(N, 32)
+        _sphere_bem_rhs_threaded!(b, bare, source, centers, normals, N)
+    else
+        for i in 1:N
+            @inbounds begin
+                B_inc = solve(bare, source, centers[i])
+                b[i] = -dot(normals[i], B_inc)
+            end
+        end
     end
 
     M = zeros(T, N, 2N)
-    for j in 1:N
-        Aj = T(areas[j])
-        for i in 1:N
-            i == j && continue
-            R = centers[i] - centers[j]
-            R_norm = norm(R)
-            R_norm < 1.0e-20 && continue
-            pre = T(μ0_4π) * Aj / R_norm^3
-            for (k, t̂) in enumerate((tangents1[j], tangents2[j]))
-                dB_n = dot(normals[i], pre * cross(t̂, R))
-                M[i, 2j - 2 + k] = dB_n
-            end
+    if _use_threads(N, 32)
+        _sphere_bem_mat_threaded!(M, centers, normals, tangents1, tangents2, areas, N)
+    else
+        for j in 1:N
+            _fill_sphere_bem_col!(M, centers, normals, tangents1, tangents2, areas, N, j)
         end
     end
 

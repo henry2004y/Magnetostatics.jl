@@ -828,19 +828,15 @@ function _push_ext_curl_terms!(
     return nothing
 end
 
-function _regularizer_3d(
-        centers, scale, kernel, domain, grid_bins::_GridBins3D,
-        grid, mode, ::Type{T}, ext = nothing
+function _fill_reg_chunk_3d!(
+        reg_rows::_TripletRows3D{T}, points::Matrix{T}, weights::Vector{T},
+        centers, scale_T::T, kernel::Symbol, domain, grid_bins::_GridBins3D,
+        has_curl::Bool, ext, rng::UnitRange{Int}
     ) where {T}
     ncenters = size(centers, 1)
-    ncoefficients = ext === nothing ? 3 + 3 * ncenters : ext.ncoefficients
-    points, weights = _quadrature_3d(domain, grid, T)
-    reg_rows = _TripletRows3D{T}()
     scratch = _KernelScratch3D{T}()
     unsupported = 0
-    scale_T = T(scale)
-    has_curl = ncenters > 0 || (ext !== nothing && !isempty(ext.source_fields))
-    @inbounds for i in axes(points, 1)
+    @inbounds for i in rng
         pt = SVector{3, T}(points[i, 1], points[i, 2], points[i, 3])
         if ncenters > 0
             count = _collect_kernel_3d!(
@@ -848,23 +844,90 @@ function _regularizer_3d(
             )
             unsupported += count == 0
         end
-        if mode === :field
-            factor = sqrt(weights[i])
+        factor = sqrt(weights[i])
+        for m in 1:3
+            row = _push_field_component_row!(reg_rows, m, scale_T, scratch, factor)
+            ext === nothing || _push_ext_field_terms!(reg_rows, row, pt, m, factor, ext)
+        end
+        if has_curl
+            curl_factor = factor * scale_T
             for m in 1:3
-                row = _push_field_component_row!(reg_rows, m, scale_T, scratch, factor)
-                ext === nothing || _push_ext_field_terms!(reg_rows, row, pt, m, factor, ext)
+                row = _push_curl_component_row!(
+                    reg_rows, m, scale_T, scratch, curl_factor
+                )
+                ext === nothing || _push_ext_curl_terms!(
+                    reg_rows, row, pt, m, curl_factor * T(μ₀), ext
+                )
             end
-            if has_curl
-                curl_factor = factor * scale_T
-                for m in 1:3
-                    row = _push_curl_component_row!(
-                        reg_rows, m, scale_T, scratch, curl_factor
-                    )
-                    ext === nothing || _push_ext_curl_terms!(
-                        reg_rows, row, pt, m, curl_factor * T(μ₀), ext
-                    )
-                end
-            end
+        end
+    end
+    return unsupported
+end
+
+@noinline function _regularizer_3d_threaded!(
+        reg_rows::_TripletRows3D{T}, points::Matrix{T}, weights::Vector{T},
+        centers, scale_T::T, kernel::Symbol, domain, grid_bins::_GridBins3D,
+        has_curl::Bool, ext, npts::Int, ncoefficients::Int
+    ) where {T}
+    rows_per_pt = has_curl ? 6 : 3
+    nchunks = min(Threads.nthreads(), npts)
+    chunk_rows = [_TripletRows3D{T}() for _ in 1:nchunks]
+    chunk_unsup = zeros(Int, nchunks)
+    Threads.@threads for c in 1:nchunks
+        rng = _partition_range(npts, nchunks, c)
+        local_rows = chunk_rows[c]
+        local_rows.nrows = (first(rng) - 1) * rows_per_pt
+        chunk_unsup[c] = _fill_reg_chunk_3d!(
+            local_rows, points, weights, centers, scale_T, kernel, domain,
+            grid_bins, has_curl, ext, rng
+        )
+    end
+    total_nnz = sum(length(cr.I) for cr in chunk_rows)
+    sizehint!(reg_rows.I, total_nnz + ncoefficients)
+    sizehint!(reg_rows.J, total_nnz + ncoefficients)
+    sizehint!(reg_rows.V, total_nnz + ncoefficients)
+    unsupported = 0
+    for c in 1:nchunks
+        cr = chunk_rows[c]
+        append!(reg_rows.I, cr.I)
+        append!(reg_rows.J, cr.J)
+        append!(reg_rows.V, cr.V)
+        unsupported += chunk_unsup[c]
+    end
+    reg_rows.nrows = npts * rows_per_pt
+    return unsupported
+end
+
+function _regularizer_3d(
+        centers, scale, kernel, domain, grid_bins::_GridBins3D,
+        grid, mode, ::Type{T}, ext = nothing
+    ) where {T}
+    ncenters = size(centers, 1)
+    ncoefficients = ext === nothing ? 3 + 3 * ncenters : ext.ncoefficients
+    points, weights = _quadrature_3d(domain, grid, T)
+    npts = size(points, 1)
+    reg_rows = _TripletRows3D{T}()
+    unsupported = 0
+    scale_T = T(scale)
+    has_curl = ncenters > 0 || (ext !== nothing && !isempty(ext.source_fields))
+    if mode === :field && _use_threads(npts, 64)
+        unsupported = _regularizer_3d_threaded!(
+            reg_rows, points, weights, centers, scale_T, kernel, domain,
+            grid_bins, has_curl, ext, npts, ncoefficients
+        )
+    elseif mode === :field
+        unsupported = _fill_reg_chunk_3d!(
+            reg_rows, points, weights, centers, scale_T, kernel, domain,
+            grid_bins, has_curl, ext, 1:npts
+        )
+    elseif ncenters > 0
+        scratch = _KernelScratch3D{T}()
+        @inbounds for i in 1:npts
+            pt = SVector{3, T}(points[i, 1], points[i, 2], points[i, 3])
+            count = _collect_kernel_3d!(
+                scratch, pt, centers, scale_T, kernel, domain, grid_bins
+            )
+            unsupported += count == 0
         end
     end
     ridge_weight = mode === :coefficients ? one(T) : sqrt(eps(T))
@@ -872,7 +935,7 @@ function _regularizer_3d(
         row = (reg_rows.nrows += 1)
         _push_triplet!(reg_rows, row, k, ridge_weight)
     end
-    return _sparse_matrix(reg_rows, ncoefficients), unsupported, size(points, 1)
+    return _sparse_matrix(reg_rows, ncoefficients), unsupported, npts
 end
 
 function _regularizer_3d(
@@ -887,6 +950,14 @@ end
 function _group_rms_3d(residual, groups, group)
     selected = residual[groups .== group]
     return isempty(selected) ? nothing : norm(selected) / sqrt(length(selected))
+end
+
+function _run_linear_solve_3d(prob, algorithm, abstol, reltol, maxiters)
+    return LinearSolve.solve(
+        prob, algorithm;
+        abstol, reltol, maxiters,
+        verbose = LinearVerbosity(LinearSolve.SciMLLogging.Minimal())
+    )
 end
 
 function _solve_3d(
@@ -909,11 +980,19 @@ function _solve_3d(
         end
     end
     reduced = basis === nothing ? A : A * basis
-    solution = LinearSolve.solve(
-        LinearProblem(reduced, b - A * particular), algorithm;
-        abstol, reltol, maxiters,
-        verbose = LinearVerbosity(LinearSolve.SciMLLogging.Minimal())
-    )
+    solution = if basis === nothing && A isa SparseMatrixCSC &&
+            algorithm isa LinearSolve.KrylovJL && _use_threads(nnz(A), 32_768)
+        op = LinearSolve.FunctionOperator(
+            _spmv_pair_fwd!, zeros(T, size(A, 2)), zeros(T, size(A, 1));
+            op_adjoint = _spmv_pair_adj!, p = (A, SparseMatrixCSC(A')),
+            isinplace = true, isconstant = true
+        )
+        _run_linear_solve_3d(LinearProblem(op, b), algorithm, abstol, reltol, maxiters)
+    else
+        _run_linear_solve_3d(
+            LinearProblem(reduced, b - A * particular), algorithm, abstol, reltol, maxiters
+        )
+    end
     LinearSolve.SciMLBase.successful_retcode(solution) ||
         error("3D reconstruction did not converge: $(solution.retcode)")
     coefficients = basis === nothing ? solution.u : particular + basis * solution.u

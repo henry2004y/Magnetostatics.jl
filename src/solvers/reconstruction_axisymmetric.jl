@@ -647,16 +647,24 @@ function _solve_fit_system(
         algorithm, store_covariance::Bool
     ) where {T}
     if isempty(exact.b)
-        prob = if A isa SparseMatrixCSC && algorithm isa LinearSolve.KrylovJL
-            op = LinearSolve.FunctionOperator(
-                _spmv_csc!, zeros(T, ncoefficients), zeros(T, size(A, 1));
-                op_adjoint = _spmv_csc_t!, p = A, isinplace = true, isconstant = true
-            )
-            LinearProblem(op, b)
+        u = if A isa SparseMatrixCSC && algorithm isa LinearSolve.KrylovJL
+            if _use_threads(nnz(A), 32_768)
+                op = LinearSolve.FunctionOperator(
+                    _spmv_pair_fwd!, zeros(T, ncoefficients), zeros(T, size(A, 1));
+                    op_adjoint = _spmv_pair_adj!, p = (A, SparseMatrixCSC(A')),
+                    isinplace = true, isconstant = true
+                )
+                LinearSolve.solve(LinearProblem(op, b), algorithm).u
+            else
+                op = LinearSolve.FunctionOperator(
+                    _spmv_csc!, zeros(T, ncoefficients), zeros(T, size(A, 1));
+                    op_adjoint = _spmv_csc_t!, p = A, isinplace = true, isconstant = true
+                )
+                LinearSolve.solve(LinearProblem(op, b), algorithm).u
+            end
         else
-            LinearProblem(A, b)
+            LinearSolve.solve(LinearProblem(A, b), algorithm).u
         end
-        u = LinearSolve.solve(prob, algorithm).u
         cov = store_covariance ? _qr_covariance(A, nrows, nothing, T) : nothing
         return u, cov, _obs_residual_norm(A, b, u, nrows)
     end

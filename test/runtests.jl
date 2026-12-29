@@ -25,6 +25,7 @@ end
     @testset "boundaries" include("test_boundaries.jl")
     @testset "conducting cylinder" include("test_conducting_cylinder.jl")
     @testset "Poisson" include("test_poisson.jl")
+    @testset "Parallelization" include("test_parallel.jl")
     @testset "reconstruction" include("test_reconstruction.jl")
     @testset "3D reconstruction" include("test_reconstruction3d.jl")
     @testset "Physical reconstruction cases" include("test_reconstruction_cases.jl")
