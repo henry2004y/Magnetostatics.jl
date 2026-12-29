@@ -1,10 +1,14 @@
 # Formatting
 - When writing Julia code, try to keep the maximum line length under _92 characters_.
-- When writing commit messages, follow the format `component: Brief summary` for
-  the title. In the body of the commit message, provide a brief prose summary of
-  the purpose of the changes made.
-  When referencing external GitHub PRs or issues, use proper GitHub interlinking
-  format (e.g., `owner/repo#123` for PRs/issues).
+- Commit messages:
+  - Title: `component: Brief imperative summary` (under 72 characters).
+  - Body: **optional**—omit it when the title is self-explanatory. When needed,
+    write at most 1–3 short sentences explaining *why* the change is made or any
+    non-obvious tradeoff. Do not list files, symbol names, keyword arguments,
+    or implementation details already visible in the diff (put detailed
+    summaries and verification notes in the PR description instead).
+  - Issue/PR references: use `#123` for this repo (e.g., `Closes #123`) and
+    `owner/repo#123` for external repos.
 
 # Coding rules
 - When writing functions, avoid generic types of Any if possible.
