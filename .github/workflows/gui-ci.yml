@@ -6,7 +6,9 @@ on:
       - main
     paths:
       - "apps/MagnetostaticsGUI/**"
+      - "!apps/MagnetostaticsGUI/**/*.md"
       - "lib/MagnetostaticsCore/**"
+      - "!lib/MagnetostaticsCore/**/*.md"
       - "src/**"
       - "Project.toml"
       - ".github/workflows/gui-ci.yml"
@@ -15,7 +17,9 @@ on:
       - main
     paths:
       - "apps/MagnetostaticsGUI/**"
+      - "!apps/MagnetostaticsGUI/**/*.md"
       - "lib/MagnetostaticsCore/**"
+      - "!lib/MagnetostaticsCore/**/*.md"
       - "src/**"
       - "Project.toml"
       - ".github/workflows/gui-ci.yml"
@@ -30,9 +34,9 @@ concurrency:
 
 jobs:
   test-gui:
-    name: MagnetostaticsGUI - Julia ${{ matrix.version }} - ${{ matrix.os }}
+    name: MagnetostaticsGUI & Worker - Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +44,7 @@ jobs:
           - '1'
         os:
           - ubuntu-latest
-          - macos-latest
+          - macos-15
           - windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -58,31 +62,6 @@ jobs:
         run: |
           set -euo pipefail
           julia --startup-file=no --project=apps/MagnetostaticsGUI -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
-
-  test-gui-worker:
-    name: MagnetostaticsWorker - Julia ${{ matrix.version }} - ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1'
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install native SDL2 and FreeType (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libfreetype6-dev fonts-dejavu-core
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
       - name: Instantiate and test MagnetostaticsWorker
         shell: bash
         run: |
