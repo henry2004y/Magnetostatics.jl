@@ -15,6 +15,7 @@ import MagnetostaticsCore:
     _current_loop_unchecked, _loop_BE, at, current_density, vector_potential,
     field_and_potential, evaluate!, poloidal_flux
 
+include("threading.jl")
 include("boundaries.jl")
 include("sources.jl")
 include("solvers/biot_savart.jl")

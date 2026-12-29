@@ -87,6 +87,42 @@ function Wire(knot::TorusKnot, n_segments = 200)
     return discretize_knot(knot, n_segments)
 end
 
+@noinline function _set_current_wire_slice!(
+        J, x, y, z, p, u, J0, inv_width_sq, Jx_dir, Jy_dir, Jz_dir,
+        Nx::Int, Ny::Int, k::Int
+    )
+    @inbounds begin
+        zz = z[k]
+        for j in 1:Ny
+            yy = y[j]
+            for i in 1:Nx
+                r = SVector(x[i], yy, zz)
+                d_vec = r - p
+                proj = dot(d_vec, u)
+                perp = d_vec - proj * u
+                dist_sq = dot(perp, perp)
+                factor = J0 * exp(-dist_sq * inv_width_sq)
+                J[1, i, j, k] += factor * Jx_dir
+                J[2, i, j, k] += factor * Jy_dir
+                J[3, i, j, k] += factor * Jz_dir
+            end
+        end
+    end
+    return nothing
+end
+
+@noinline function _set_current_wire_threaded!(
+        J, x, y, z, p, u, J0, inv_width_sq, Jx_dir, Jy_dir, Jz_dir,
+        Nx::Int, Ny::Int, Nz::Int
+    )
+    Threads.@threads for k in 1:Nz
+        _set_current_wire_slice!(
+            J, x, y, z, p, u, J0, inv_width_sq, Jx_dir, Jy_dir, Jz_dir, Nx, Ny, k
+        )
+    end
+    return nothing
+end
+
 """
     set_current_wire!(J, x, y, z, point, direction, current, width)
 
@@ -107,41 +143,18 @@ function set_current_wire!(J, x, y, z, point, direction, current, width)
     u = normalize(direction)
     p = SVector{3}(point)
     J0 = current / (π * width^2)
-
     inv_width_sq = 1 / width^2
-
-    # Precompute constant factors for direction
     Jx_dir, Jy_dir, Jz_dir = u[1], u[2], u[3]
 
-    # Precompute grid mesh if possible or just loop
-    # Simple loop structure
-    for k in 1:Nz
-        zz = z[k]
-        for j in 1:Ny
-            yy = y[j]
-            for i in 1:Nx
-                xx = x[i]
-                r = SVector(xx, yy, zz)
-
-                # Vector from point p to r
-                d_vec = r - p
-
-                # Projection along the wire direction
-                proj = dot(d_vec, u)
-
-                # Perpendicular vector to the wire
-                perp = d_vec - proj * u
-
-                # Squared distance to the wire
-                dist_sq = dot(perp, perp)
-
-                val = exp(-dist_sq * inv_width_sq)
-                factor = J0 * val
-
-                J[1, i, j, k] += factor * Jx_dir
-                J[2, i, j, k] += factor * Jy_dir
-                J[3, i, j, k] += factor * Jz_dir
-            end
+    if _use_threads(Nx * Ny * Nz, 16_384)
+        _set_current_wire_threaded!(
+            J, x, y, z, p, u, J0, inv_width_sq, Jx_dir, Jy_dir, Jz_dir, Nx, Ny, Nz
+        )
+    else
+        for k in 1:Nz
+            _set_current_wire_slice!(
+                J, x, y, z, p, u, J0, inv_width_sq, Jx_dir, Jy_dir, Jz_dir, Nx, Ny, k
+            )
         end
     end
 
@@ -230,6 +243,29 @@ function image_source(
     return [image_source(s, bc) for s in sources]
 end
 
+@noinline function _compute_curl_slice!(
+        B, A, inv2dx, inv2dy, inv2dz, Nx::Int, Ny::Int, k::Int
+    )
+    @inbounds for j in 2:(Ny - 1), i in 2:(Nx - 1)
+        B[1, i, j, k] = (A[3, i, j + 1, k] - A[3, i, j - 1, k]) * inv2dy -
+            (A[2, i, j, k + 1] - A[2, i, j, k - 1]) * inv2dz
+        B[2, i, j, k] = (A[1, i, j, k + 1] - A[1, i, j, k - 1]) * inv2dz -
+            (A[3, i + 1, j, k] - A[3, i - 1, j, k]) * inv2dx
+        B[3, i, j, k] = (A[2, i + 1, j, k] - A[2, i - 1, j, k]) * inv2dx -
+            (A[1, i, j + 1, k] - A[1, i, j - 1, k]) * inv2dy
+    end
+    return nothing
+end
+
+@noinline function _compute_curl_threaded!(
+        B, A, inv2dx, inv2dy, inv2dz, Nx::Int, Ny::Int, Nz::Int
+    )
+    Threads.@threads for k in 2:(Nz - 1)
+        _compute_curl_slice!(B, A, inv2dx, inv2dy, inv2dz, Nx, Ny, k)
+    end
+    return nothing
+end
+
 """
     compute_curl!(B, A, xs, ys, zs)
 
@@ -249,13 +285,12 @@ function compute_curl!(B, A, xs, ys, zs)
     dx, dy, dz = step(xs), step(ys), step(zs)
     inv2dx, inv2dy, inv2dz = inv(2dx), inv(2dy), inv(2dz)
     _, Nx, Ny, Nz = size(A)
-    for k in 2:(Nz - 1), j in 2:(Ny - 1), i in 2:(Nx - 1)
-        B[1, i, j, k] = (A[3, i, j + 1, k] - A[3, i, j - 1, k]) * inv2dy -
-            (A[2, i, j, k + 1] - A[2, i, j, k - 1]) * inv2dz
-        B[2, i, j, k] = (A[1, i, j, k + 1] - A[1, i, j, k - 1]) * inv2dz -
-            (A[3, i + 1, j, k] - A[3, i - 1, j, k]) * inv2dx
-        B[3, i, j, k] = (A[2, i + 1, j, k] - A[2, i - 1, j, k]) * inv2dx -
-            (A[1, i, j + 1, k] - A[1, i, j - 1, k]) * inv2dy
+    if _use_threads(Nx * Ny * Nz, 32_768)
+        _compute_curl_threaded!(B, A, inv2dx, inv2dy, inv2dz, Nx, Ny, Nz)
+    else
+        for k in 2:(Nz - 1)
+            _compute_curl_slice!(B, A, inv2dx, inv2dy, inv2dz, Nx, Ny, k)
+        end
     end
     return B
 end

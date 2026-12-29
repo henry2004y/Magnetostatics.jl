@@ -29,19 +29,43 @@ function _PCGBuffers{T}(n_res::Int, n_unknowns::Int) where {T}
     )
 end
 
+@inline function _col_sq_norm_at!(
+        h_diag::Vector{T}, d::Vector{T}, nzval::Vector{T}, J::SparseMatrixCSC{T, Int},
+        col::Int
+    ) where {T}
+    s = zero(T)
+    @inbounds for ptr in nzrange(J, col)
+        v = nzval[ptr]
+        s += v * v
+    end
+    @inbounds begin
+        h_diag[col] = s
+        d[col] = max(s, one(T))
+    end
+    return nothing
+end
+
+@noinline function _col_sq_norms_threaded!(
+        h_diag::Vector{T}, d::Vector{T}, nzval::Vector{T}, J::SparseMatrixCSC{T, Int},
+        n::Int
+    ) where {T}
+    Threads.@threads for col in 1:n
+        _col_sq_norm_at!(h_diag, d, nzval, J, col)
+    end
+    return nothing
+end
+
 function _col_sq_norms!(
         h_diag::Vector{T}, d::Vector{T}, J::SparseMatrixCSC{T, Int}
     ) where {T}
     n = size(J, 2)
     nzval = nonzeros(J)
-    @inbounds for col in 1:n
-        s = zero(T)
-        for ptr in nzrange(J, col)
-            v = nzval[ptr]
-            s += v * v
+    if _use_threads(nnz(J), 16_384)
+        _col_sq_norms_threaded!(h_diag, d, nzval, J, n)
+    else
+        for col in 1:n
+            _col_sq_norm_at!(h_diag, d, nzval, J, col)
         end
-        h_diag[col] = s
-        d[col] = max(s, one(T))
     end
     return nothing
 end
@@ -55,6 +79,7 @@ function _solve_normal_eq_pcg!(
         lambda::T;
         rtol::T = T(1.0e-4),
         maxiters::Int = 500,
+        J_t::Union{Nothing, SparseMatrixCSC{T, Int}} = nothing,
     ) where {T}
     n = length(g)
     g_norm = norm(g)
@@ -76,8 +101,13 @@ function _solve_normal_eq_pcg!(
     isfinite(rz) && rz > zero(T) || return zeros(T, n), false, false
     tol = rtol * g_norm
     for _ in 1:maxiters
-        mul!(Jp, J, p)
-        mul!(Ap, J', Jp)
+        if J_t !== nothing
+            _threaded_mul_adj!(Jp, J_t, p; min_nnz = 16_384)
+            _threaded_mul_adj!(Ap, J, Jp; min_nnz = 16_384)
+        else
+            mul!(Jp, J, p)
+            mul!(Ap, J', Jp)
+        end
         @inbounds for k in 1:n
             Ap[k] += lambda * d[k] * p[k]
         end
@@ -159,6 +189,7 @@ function _solve_odil_lm(
     cost = T(0.5) * dot(r, r)
     g = J' * r
     use_mf = linsolve === nothing && _odil_use_matrix_free(ctx)
+    J_t = use_mf && _use_threads(nnz(J), 16_384) ? SparseMatrixCSC(J') : nothing
     H = use_mf ? nothing : J' * J
     d = Vector{T}(undef, ctx.n_unknowns)
     h_diag = use_mf ? Vector{T}(undef, ctx.n_unknowns) : T[]
@@ -179,7 +210,8 @@ function _solve_odil_lm(
             lin_maxiters = min(6000, max(2000, ctx.n_unknowns))
             lin_rtol = max(T(1.0e-6), min(abstol, reltol) * T(100))
             dz, ok, tol_met = _solve_normal_eq_pcg!(
-                bufs, J, g, h_diag, d, T(1.0e-10); rtol = lin_rtol, maxiters = lin_maxiters
+                bufs, J, g, h_diag, d, T(1.0e-10);
+                rtol = lin_rtol, maxiters = lin_maxiters, J_t = J_t
             )
             if ok
                 z_trial = z .+ dz
@@ -233,7 +265,8 @@ function _solve_odil_lm(
         dz, ok, step_tol_met = if use_mf
             cg_rtol = clamp(T(0.05) * (g_inf / g_scale), T(1.0e-5), T(1.0e-2))
             _solve_normal_eq_pcg!(
-                bufs, J, g, h_diag, d, lambda; rtol = cg_rtol, maxiters = cg_maxiters
+                bufs, J, g, h_diag, d, lambda;
+                rtol = cg_rtol, maxiters = cg_maxiters, J_t = J_t
             )
         else
             step, step_ok = _solve_normal_eq(H, g, d, lambda, linsolve)
@@ -269,6 +302,7 @@ function _solve_odil_lm(
                 r, J = _odil_eval_residual_and_jacobian!(r, z, ctx)
                 g = J' * r
                 if use_mf
+                    J_t = _use_threads(nnz(J), 16_384) ? SparseMatrixCSC(J') : nothing
                     _col_sq_norms!(h_diag, d, J)
                 else
                     H = J' * J
