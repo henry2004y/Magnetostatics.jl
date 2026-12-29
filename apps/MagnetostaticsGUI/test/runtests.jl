@@ -59,7 +59,21 @@ using Test
         @test 0.0 < app_m.metrics.loss_cone_deg < 90.0
 
         app_f = AppState(; preset_id = Int32(5))
+        @test app_f.scene.chamber.enabled
+        @test app_f.scene.chamber.tau1_ms > 0.0
         @test any(np -> np.is_poloidal && np.kind === :X_point, app_f.nulls)
+
+        # Toggling vacuum chamber and resistive pulse time updates field
+        b_ch = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        app_f.scene.chamber.time_ms = 20.0
+        update_chamber_cache!(app_f.scene)
+        b_soak = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        app_f.scene.chamber.enabled = false
+        update_chamber_cache!(app_f.scene)
+        b_free = eval_b(app_f.scene, Vec3(0.85, 0.0, 0.0))
+        @test MagnetostaticsGUI.vnorm(b_ch - b_free) > 1.0e-4
+        @test MagnetostaticsGUI.vnorm(b_soak - b_free) <
+            MagnetostaticsGUI.vnorm(b_ch - b_free)
 
         app_s = AppState(; preset_id = Int32(6))
         @test any(np -> np.is_poloidal && np.kind === :O_point, app_s.nulls)
@@ -142,11 +156,14 @@ using Test
             @test filesize(vtp_p) > 500
             @test filesize(csv_p) > 200
             @test occursin("FLARECoils", read(jl_p, String))
+            @test occursin("ConductingCylinder", read(jl_p, String))
 
             scene2 = TopologyScene(; preset_id = Int32(1))
             ok, err = load_project_json(json_p, scene2)
             @test ok && isempty(err)
             @test scene2.preset_id == Int32(5)
+            @test scene2.chamber.enabled
+            @test scene2.chamber.radius ≈ app.scene.chamber.radius
             @test length(scene2.sources) == length(app.scene.sources)
             @test MagnetostaticsGUI.vnorm(
                 eval_b(scene2, Vec3(0.75, 0.0, 0.1)) -
@@ -205,6 +222,45 @@ using Test
             MagnetostaticsGUI.set_custom_expr!(s_expr, "Bx = 0\nBy = 0\nBz = 0.005")
             sc_expr = generate_julia_script(s_expr)
             @test occursin("_custom_expr", sc_expr) && occursin("src_expr", sc_expr)
+
+            # Custom expression + conducting chamber is rejected explicitly
+            s_expr.chamber = default_chamber(; enabled = true)
+            @test_throws ArgumentError generate_julia_script(s_expr)
+            @test !write_julia_script(joinpath(tmp, "expr_ch.jl"), s_expr)
+
+            # Dipole + chamber exports vector_potential on _CallableField
+            s_dc = TopologyScene(; preset_id = Int32(1))
+            empty!(s_dc.sources)
+            add_source!(s_dc, Int32(5))
+            s_dc.chamber = default_chamber(; enabled = true)
+            sc_dc = generate_julia_script(s_dc)
+            @test occursin("vector_potential(dip, r)", sc_dc)
+
+            # TorusKnot + chamber exports vector_potential on _CallableField
+            s_kc = TopologyScene(; preset_id = Int32(1))
+            empty!(s_kc.sources)
+            add_source!(s_kc, Int32(7))
+            s_kc.chamber = default_chamber(; enabled = true)
+            sc_kc = generate_julia_script(s_kc)
+            @test occursin("solve(VectorPotential(), wire_1, pos)", sc_kc)
+
+            # Multi-source FLARE + Loop splits fast/slow EF when screen_ef = false
+            s_mf = TopologyScene(; preset_id = Int32(5))
+            add_source!(s_mf, Int32(1))
+            sc_mf = generate_julia_script(s_mf)
+            @test occursin("src_1_fast", sc_mf) && occursin("src_1_slow", sc_mf) &&
+                occursin("unscreened_field = src_1_slow", sc_mf)
+
+            # JSON load clamps invalid inner_radius >= radius
+            s_bad_r = TopologyScene(; preset_id = Int32(5))
+            s_bad_r.chamber.radius = 0.5
+            s_bad_r.chamber.inner_radius = 0.8
+            p_br = joinpath(tmp, "bad_r.json")
+            @test save_project_json(p_br, s_bad_r)
+            s_ok_r = TopologyScene(; preset_id = Int32(1))
+            ok_br, err_br = load_project_json(p_br, s_ok_r)
+            @test ok_br && isempty(err_br)
+            @test s_ok_r.chamber.inner_radius < s_ok_r.chamber.radius
         end
     end
 
@@ -257,6 +313,7 @@ using Test
         @test !worker_task_has_uncertainty(WORKER_TASK_FFT)
         @test !worker_task_has_uncertainty(WORKER_TASK_POISSON)
         @test !worker_task_has_uncertainty(WORKER_TASK_CONDUCTING_SPHERE)
+        @test !worker_task_has_uncertainty(WORKER_TASK_CONDUCTING_CYLINDER)
 
         gsr_views = worker_task_view_names(WORKER_TASK_RECON_GSR)
         @test gsr_views[3] == "Flux |A|"
@@ -266,6 +323,8 @@ using Test
         @test worker_normalize_view(WORKER_TASK_FFT, WORKER_VIEW_SIGMA) ==
             WORKER_VIEW_RECON
         @test worker_task_view_names(WORKER_TASK_CONDUCTING_SPHERE) ==
+            String["Total |B|", "Induced |B_ind|", "Incident |B_inc|"]
+        @test worker_task_view_names(WORKER_TASK_CONDUCTING_CYLINDER) ==
             String["Total |B|", "Induced |B_ind|", "Incident |B_inc|"]
 
         app = AppState(; preset_id = Int32(1), sidebar_tab = Int32(5))
@@ -277,6 +336,10 @@ using Test
                 (WORKER_TASK_RECON_AXI, WORKER_VIEW_SIGMA, "σ|B| [T]"),
                 (WORKER_TASK_FFT, WORKER_VIEW_SIGMA, "True / Ref [T]"),
                 (WORKER_TASK_CONDUCTING_SPHERE, WORKER_VIEW_SIGMA, "Incident |B_inc| [T]"),
+                (
+                    WORKER_TASK_CONDUCTING_CYLINDER, WORKER_VIEW_SIGMA,
+                    "Incident |B_inc| [T]",
+                ),
             )
             sc = Strata.shm_writer_scalars(wb)
             sc[1] = Float64(tid)

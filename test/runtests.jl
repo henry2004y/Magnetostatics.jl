@@ -23,6 +23,7 @@ end
     @testset "flare" include("test_flare.jl")
     @testset "knot" include("test_knot.jl")
     @testset "boundaries" include("test_boundaries.jl")
+    @testset "conducting cylinder" include("test_conducting_cylinder.jl")
     @testset "Poisson" include("test_poisson.jl")
     @testset "reconstruction" include("test_reconstruction.jl")
     @testset "3D reconstruction" include("test_reconstruction3d.jl")

@@ -139,6 +139,42 @@ const EXPR_TEMPLATES = String[
         "Bx = 3 * z * x * inv5\nBy = 3 * z * y * inv5\nBz = (3 * z * z * inv5) - inv3",
 ]
 
+mutable struct ChamberSpec
+    enabled::Bool
+    radius::Float64
+    half_length::Float64
+    inner_radius::Float64
+    screen_ef::Bool
+    resistivity::Float64
+    wall_thickness::Float64
+    time_ms::Float64
+    n_axial::Int32
+    n_radial::Int32
+    ring_R::Vector{Float64}
+    ring_Z::Vector{Float64}
+    ring_I::Vector{Float64}
+    ring_ds::Vector{Float64}
+    tau1_ms::Float64
+    peak_k_ka_m::Float64
+end
+
+function default_chamber(; enabled::Bool = false)::ChamberSpec
+    return ChamberSpec(
+        enabled, 1.15, 0.6, 0.0, false, 7.2e-7, 9.4e-3, 0.0,
+        Int32(20), Int32(10),
+        Float64[], Float64[], Float64[], Float64[], 0.0, 0.0,
+    )
+end
+
+function copy_chamber(c::ChamberSpec)::ChamberSpec
+    return ChamberSpec(
+        c.enabled, c.radius, c.half_length, c.inner_radius, c.screen_ef,
+        c.resistivity, c.wall_thickness, c.time_ms, c.n_axial, c.n_radial,
+        copy(c.ring_R), copy(c.ring_Z), copy(c.ring_I), copy(c.ring_ds),
+        c.tau1_ms, c.peak_k_ka_m,
+    )
+end
+
 mutable struct TopologyScene
     preset_id::Int32
     sources::Vector{SourceSpec}
@@ -152,6 +188,7 @@ mutable struct TopologyScene
     bmax::Vec3
     roi_min::Vec3
     roi_max::Vec3
+    chamber::ChamberSpec
 end
 
 function TopologyScene(; preset_id::Int32 = PRESET_HELMHOLTZ)
@@ -161,6 +198,7 @@ function TopologyScene(; preset_id::Int32 = PRESET_HELMHOLTZ)
         EXPR_TEMPLATES[1], prog, ok, err,
         Vec3(-1.8, -1.8, -1.8), Vec3(1.8, 1.8, 1.8),
         Vec3(-0.3, -0.3, -0.3), Vec3(0.3, 0.3, 0.3),
+        default_chamber(; enabled = false),
     )
     load_preset!(scene, preset_id)
     return scene
@@ -237,6 +275,7 @@ function load_preset!(scene::TopologyScene, preset_id::Int32)::Nothing
         scene.bmax = Vec3(1.6, 1.6, 1.0)
         scene.roi_min = Vec3(0.55, -0.25, -0.25)
         scene.roi_max = Vec3(1.05, 0.25, 0.25)
+        scene.chamber = default_chamber(; enabled = true)
     elseif pid == PRESET_SOLOVEV
         push!(scene.sources, default_source(SRC_SOLOVEV; label = "Solov'ev Core"))
         scene.bmin = Vec3(-3.0, -3.0, -1.8)
@@ -269,5 +308,9 @@ function load_preset!(scene::TopologyScene, preset_id::Int32)::Nothing
         scene.roi_max = Vec3(0.6, 0.6, 0.6)
     end
     scene.selected_source = Int32(1)
+    if pid != PRESET_FLARE
+        scene.chamber = default_chamber(; enabled = false)
+    end
+    update_chamber_cache!(scene)
     return nothing
 end

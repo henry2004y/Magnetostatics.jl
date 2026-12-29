@@ -44,6 +44,38 @@ function _source_from_json(o::JsonVal)::SourceSpec
     )
 end
 
+function _chamber_to_json(c::ChamberSpec)::JsonVal
+    return j_obj(
+        "enabled" => j_bool(c.enabled),
+        "radius" => j_num(c.radius),
+        "half_length" => j_num(c.half_length),
+        "inner_radius" => j_num(c.inner_radius),
+        "screen_ef" => j_bool(c.screen_ef),
+        "resistivity" => j_num(c.resistivity),
+        "wall_thickness" => j_num(c.wall_thickness),
+        "time_ms" => j_num(c.time_ms),
+        "n_axial" => j_int(c.n_axial),
+        "n_radial" => j_int(c.n_radial),
+    )
+end
+
+function _chamber_from_json(o::JsonVal)::ChamberSpec
+    ch = default_chamber(; enabled = j_bool_field(o, "enabled", false))
+    ch.radius = max(j_f64_field(o, "radius", ch.radius), 0.2)
+    ch.half_length = max(j_f64_field(o, "half_length", ch.half_length), 0.1)
+    ch.inner_radius = clamp(
+        j_f64_field(o, "inner_radius", ch.inner_radius),
+        0.0, max(0.0, ch.radius - 0.05),
+    )
+    ch.screen_ef = j_bool_field(o, "screen_ef", ch.screen_ef)
+    ch.resistivity = j_f64_field(o, "resistivity", ch.resistivity)
+    ch.wall_thickness = j_f64_field(o, "wall_thickness", ch.wall_thickness)
+    ch.time_ms = j_f64_field(o, "time_ms", ch.time_ms)
+    ch.n_axial = Int32(clamp(j_i64_field(o, "n_axial", Int64(20)), Int64(6), Int64(120)))
+    ch.n_radial = Int32(clamp(j_i64_field(o, "n_radial", Int64(10)), Int64(0), Int64(60)))
+    return ch
+end
+
 function save_project_json(path::String, scene::TopologyScene)::Bool
     parent = dirname(abspath(path))
     isdir(parent) || mkpath(parent)
@@ -57,6 +89,7 @@ function save_project_json(path::String, scene::TopologyScene)::Bool
         "bmax" => _vec3_json(scene.bmax),
         "roi_min" => _vec3_json(scene.roi_min),
         "roi_max" => _vec3_json(scene.roi_max),
+        "chamber" => _chamber_to_json(scene.chamber),
         "sources" => j_arr(srcs),
     )
     open(path, "w") do io
@@ -96,6 +129,13 @@ function load_project_json(path::String, scene::TopologyScene)::Tuple{Bool, Stri
         end
         scene.selected_source = isempty(scene.sources) ? Int32(0) : Int32(1)
     end
+    ch_obj = j_get(root, "chamber")
+    if ch_obj.kind == J_OBJ
+        scene.chamber = _chamber_from_json(ch_obj)
+    else
+        scene.chamber = default_chamber(; enabled = false)
+    end
+    update_chamber_cache!(scene)
     return true, ""
 end
 
@@ -106,6 +146,14 @@ end
 function generate_julia_script(scene::TopologyScene)::String
     if scene.use_custom_expr && !scene.expr_ok
         throw(ArgumentError("Cannot export script: invalid custom expression"))
+    end
+    if scene.chamber.enabled && scene.use_custom_expr
+        throw(
+            ArgumentError(
+                "Cannot export script: conducting chamber is not supported with " *
+                    "custom expressions"
+            )
+        )
     end
     has_callable = (scene.use_custom_expr && scene.expr_ok) ||
         any(
@@ -119,19 +167,31 @@ function generate_julia_script(scene::TopologyScene)::String
     println(io, "using StaticArrays")
     println(io)
     if has_callable
-        println(io, "struct _CallableField{F} <: AbstractMagneticField")
+        println(io, "struct _CallableField{F, V} <: AbstractMagneticField")
         println(io, "    f::F")
+        println(io, "    vp::V")
         println(io, "end")
+        println(io, "_CallableField(f) = _CallableField(f, nothing)")
         println(io, "(cf::_CallableField)(r) = cf.f(r)")
+        println(
+            io, "Magnetostatics.vector_potential(cf::_CallableField, r) = cf.vp(r)"
+        )
         println(io)
     end
+    ch = scene.chamber
     names = String[]
+    screened_names = String[]
+    unscreened_names = String[]
     idx = 0
     for s in scene.sources
         s.enabled || continue
         idx += 1
         nm = "src_" * string(idx)
         push!(names, nm)
+        split_flare = ch.enabled && !ch.screen_ef && s.kind == SRC_FLARE
+        if !split_flare
+            push!(screened_names, nm)
+        end
         c = _fmt_sv(s.center)
         n = _fmt_sv(vnormalize(s.normal))
         k = s.kind
@@ -196,7 +256,7 @@ function generate_julia_script(scene::TopologyScene)::String
             println(io, "        d = SVector{3, Float64}(r) - ctr")
             write(io, "        dot(d, d) < "); print(io, cutoff2)
             write(io, " ? zero(SVector{3, Float64}) : dip(r)\n")
-            println(io, "    end)")
+            println(io, "    end, r -> vector_potential(dip, r))")
             println(io, "end")
         elseif k == SRC_UNIFORM
             write(io, nm); write(io, " = UniformField("); print(io, s.current)
@@ -222,7 +282,9 @@ function generate_julia_script(scene::TopologyScene)::String
             write(io, " = discretize_knot(knot_"); print(io, idx); write(io, ", 72)\n")
             write(io, "    "); write(io, nm)
             write(io, " = _CallableField(pos -> solve(BiotSavart(; core_radius = 0.04), ")
-            write(io, "wire_"); print(io, idx); write(io, ", pos))\n")
+            write(io, "wire_"); print(io, idx)
+            write(io, ", pos), pos -> solve(VectorPotential(), wire_")
+            print(io, idx); write(io, ", pos))\n")
             println(io, "end")
         elseif k == SRC_HARRIS
             write(io, nm); write(io, " = translate_field(HarrisSheet(")
@@ -239,15 +301,37 @@ function generate_julia_script(scene::TopologyScene)::String
             write(io, ", "); print(io, s.sep_or_len); write(io, ", "); print(io, s.p1)
             write(io, "), "); write(io, c); write(io, ")\n")
         elseif k == SRC_FLARE
-            write(io, nm); write(io, " = FLARECoils(; R_pf = "); print(io, s.radius)
-            write(io, ", z_pf = "); print(io, s.sep_or_len)
-            write(io, ", I_pf = "); print(io, s.current)
-            write(io, ", R_ef = "); print(io, s.p1)
-            write(io, ", z_ef = "); print(io, s.p2)
-            write(io, ", I_ef = "); print(io, s.p3)
-            write(io, ", R_p = "); print(io, s.radius)
-            write(io, ", I_p = "); print(io, s.p4)
-            write(io, ")\n")
+            if ch.enabled && !ch.screen_ef
+                nm_fast = nm * "_fast"
+                nm_slow = nm * "_slow"
+                write(io, nm_fast); write(io, " = FLARECoils(; R_pf = "); print(io, s.radius)
+                write(io, ", z_pf = "); print(io, s.sep_or_len)
+                write(io, ", I_pf = "); print(io, s.current)
+                write(io, ", R_ef = "); print(io, s.p1)
+                write(io, ", z_ef = "); print(io, s.p2)
+                write(io, ", I_ef = 0.0, R_p = "); print(io, s.radius)
+                write(io, ", I_p = "); print(io, s.p4); write(io, ")\n")
+                write(io, nm_slow); write(io, " = FLARECoils(; R_pf = "); print(io, s.radius)
+                write(io, ", z_pf = "); print(io, s.sep_or_len)
+                write(io, ", I_pf = 0.0, R_ef = "); print(io, s.p1)
+                write(io, ", z_ef = "); print(io, s.p2)
+                write(io, ", I_ef = "); print(io, s.p3)
+                write(io, ", R_p = "); print(io, s.radius); write(io, ", I_p = 0.0)\n")
+                write(io, nm); write(io, " = "); write(io, nm_fast)
+                write(io, " + "); write(io, nm_slow); write(io, '\n')
+                push!(screened_names, nm_fast)
+                push!(unscreened_names, nm_slow)
+            else
+                write(io, nm); write(io, " = FLARECoils(; R_pf = "); print(io, s.radius)
+                write(io, ", z_pf = "); print(io, s.sep_or_len)
+                write(io, ", I_pf = "); print(io, s.current)
+                write(io, ", R_ef = "); print(io, s.p1)
+                write(io, ", z_ef = "); print(io, s.p2)
+                write(io, ", I_ef = "); print(io, s.p3)
+                write(io, ", R_p = "); print(io, s.radius)
+                write(io, ", I_p = "); print(io, s.p4)
+                write(io, ")\n")
+            end
         end
     end
     if scene.use_custom_expr && scene.expr_ok
@@ -276,6 +360,51 @@ function generate_julia_script(scene::TopologyScene)::String
     else
         println(io, "field = CompositeField((", join(names, ", "), "))")
     end
+    if ch.enabled
+        write(io, "chamber = ConductingCylinder(")
+        print(io, ch.radius); write(io, ", "); print(io, ch.half_length)
+        write(io, "; inner_radius = "); print(io, ch.inner_radius)
+        write(io, ", n_axial = "); print(io, Int(ch.n_axial))
+        write(io, ", n_radial = "); print(io, Int(ch.n_radial))
+        write(io, ", resistivity = "); print(io, ch.resistivity)
+        write(io, ", wall_thickness = "); print(io, ch.wall_thickness)
+        println(io, ")")
+        if isempty(screened_names)
+            println(io, "screened_field = NullField()")
+        elseif length(screened_names) == 1
+            println(io, "screened_field = ", screened_names[1])
+        else
+            println(
+                io, "screened_field = CompositeField((",
+                join(screened_names, ", "), "))"
+            )
+        end
+        has_unscreened = !isempty(unscreened_names)
+        if has_unscreened
+            if length(unscreened_names) == 1
+                println(io, "unscreened_field = ", unscreened_names[1])
+            else
+                println(
+                    io, "unscreened_field = CompositeField((",
+                    join(unscreened_names, ", "), "))"
+                )
+            end
+        end
+        if ch.time_ms > 0.0 && ch.resistivity > 0.0
+            t_end = ch.time_ms * 1.0e-3
+            write(io, "ecf = solve_eddy_currents(chamber, _ -> screened_field, ")
+            write(io, "range(0.0, "); print(io, t_end); write(io, "; length = 13); ")
+            if has_unscreened
+                write(io, "unscreened_fn = _ -> unscreened_field, ")
+            end
+            println(io, "initial_currents = :flux_conserving)")
+            write(io, "field = Magnetostatics.at(ecf, "); print(io, t_end); println(io, ")")
+        elseif has_unscreened
+            println(io, "field = solve(chamber, screened_field) + unscreened_field")
+        else
+            println(io, "field = solve(chamber, screened_field)")
+        end
+    end
     ctr = Vec3(
         0.5 * (scene.roi_min.x + scene.roi_max.x),
         0.5 * (scene.roi_min.y + scene.roi_max.y),
@@ -289,6 +418,9 @@ end
 
 function write_julia_script(path::String, scene::TopologyScene)::Bool
     if scene.use_custom_expr && !scene.expr_ok
+        return false
+    end
+    if scene.chamber.enabled && scene.use_custom_expr
         return false
     end
     parent = dirname(abspath(path))

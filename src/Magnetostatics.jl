@@ -12,7 +12,7 @@ using PrecompileTools
 using MagnetostaticsCore
 import MagnetostaticsCore:
     μ₀, μ0_4π, _pos_eltype, _promote_float, _ellipke, _cel,
-    _current_loop_unchecked, at, current_density, vector_potential,
+    _current_loop_unchecked, _loop_BE, at, current_density, vector_potential,
     field_and_potential, evaluate!, poloidal_flux
 
 include("boundaries.jl")
@@ -21,6 +21,7 @@ include("solvers/biot_savart.jl")
 include("solvers/analytical.jl")
 include("solvers/fft.jl")
 include("solvers/potential.jl")
+include("solvers/conducting_cylinder.jl")
 include("solvers/reconstruction_axisymmetric.jl")
 include("solvers/reconstruction3d.jl")
 include("solvers/grad_shafranov.jl")
@@ -65,7 +66,12 @@ export HarrisSheet, AsymmetricHarrisSheet, ForceFreeHarrisSheet, BifurcatedHarri
     FadeevIsland, Dipole, LineDipole2D, CurrentLoopAnalytic, ToroidalField,
     SphericalHarmonicField, SphericalHarmonicWorkspace, UniformField, NullField
 # Boundary conditions
-export OpenBoundary, PeriodicBoundary, ConductingWall, ConductingSphere, PrescribedBoundary
+export OpenBoundary, PeriodicBoundary, ConductingWall, ConductingSphere,
+    ConductingCylinder, PrescribedBoundary
+export AxisymmetricWallMesh, AxisymmetricSurfaceCurrent, ConductingChamberField,
+    EddyCurrentField
+export cylinder_mesh, in_chamber, chamber_outline, surface_current_density,
+    solve_eddy_currents, wall_time_constants, wall_currents, ohmic_power, magnetic_energy
 # Specialized models and configurations
 export AnalyticalMagnetosphere, draped_imf_field,
     AbstractBowShock, ParaboloidBowShock, HyperboloidBowShock, bow_shock,

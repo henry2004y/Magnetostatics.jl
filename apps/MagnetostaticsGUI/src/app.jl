@@ -244,6 +244,7 @@ end
 
 function recompute_all!(app::AppState)::Nothing
     _refresh_source_labels!(app)
+    update_chamber_cache!(app.scene)
     trace_scene_fieldlines!(app.lines, app.scene; n_seeds = Int(app.n_seeds))
     sample_slice!(
         app.slice, app.scene;
@@ -377,6 +378,57 @@ function _render_sources_tab!(ui::UIContext, app::AppState)::Nothing
     if abs(nz - Float32(s.center.z)) > 1.0f-4
         s.center = Vec3(s.center.x, s.center.y, Float64(nz))
         app.dirty = true
+    end
+
+    ch = app.scene.chamber
+    ui_label!(ui, "Vacuum Chamber")
+    new_ch_en = ui_checkbox!(ui, widget_id("ms_ch_en"), "Conducting Chamber", ch.enabled)
+    if new_ch_en != ch.enabled
+        ch.enabled = new_ch_en
+        app.dirty = true
+    end
+    if ch.enabled
+        nwr = ui_slider!(
+            ui, widget_id("ms_ch_r"), "Wall R [m]", Float32(ch.radius), 0.4f0, 2.5f0
+        )
+        if abs(nwr - Float32(ch.radius)) > 1.0f-4
+            ch.radius = Float64(nwr)
+            ch.inner_radius = min(ch.inner_radius, max(0.0, ch.radius - 0.05))
+            app.dirty = true
+        end
+        nwz = ui_slider!(
+            ui, widget_id("ms_ch_z"), "Wall Z [m]", Float32(ch.half_length), 0.25f0, 2.0f0
+        )
+        if abs(nwz - Float32(ch.half_length)) > 1.0f-4
+            ch.half_length = Float64(nwz)
+            app.dirty = true
+        end
+        nri = ui_slider!(
+            ui, widget_id("ms_ch_in"), "Inner R [m]", Float32(ch.inner_radius),
+            0.0f0, 0.8f0
+        )
+        if abs(nri - Float32(ch.inner_radius)) > 1.0f-4
+            ch.inner_radius = min(Float64(nri), ch.radius - 0.05)
+            app.dirty = true
+        end
+        ntms = ui_slider!(
+            ui, widget_id("ms_ch_t"), "Pulse Time t [ms]", Float32(ch.time_ms),
+            0.0f0, 40.0f0
+        )
+        if abs(ntms - Float32(ch.time_ms)) > 1.0f-3
+            ch.time_ms = Float64(ntms)
+            app.dirty = true
+        end
+        new_ef = ui_checkbox!(
+            ui, widget_id("ms_ch_ef"), "Screen External EF", ch.screen_ef
+        )
+        if new_ef != ch.screen_ef
+            ch.screen_ef = new_ef
+            app.dirty = true
+        end
+        tau_s = string(round(ch.tau1_ms; digits = 2))
+        k_s = string(round(ch.peak_k_ka_m; digits = 1))
+        ui_label!(ui, "τ₁ = " * tau_s * " ms · max|K| = " * k_s * " kA/m")
     end
     return nothing
 end
@@ -656,6 +708,15 @@ function render_app!(
         app.show_slice = !app.show_slice
     end
     if ui_button!(
+            ui, widget_id("ms_tog_chamber"),
+            app.scene.chamber.enabled ? "Chamber: On" : "Chamber: Off";
+            variant = app.scene.chamber.enabled ? VARIANT_PRIMARY : VARIANT_SECONDARY,
+            height = 28.0f0
+        )
+        app.scene.chamber.enabled = !app.scene.chamber.enabled
+        app.dirty = true
+    end
+    if ui_button!(
             ui, widget_id("ms_tog_met"),
             app.show_metrics ? "Metrics: On" : "Metrics: Off";
             variant = VARIANT_SECONDARY, height = 28.0f0
@@ -813,7 +874,10 @@ function render_app!(
             end_canvas!(ui, list)
         end
     elseif app.show_slice &&
-            ((app.show_contours && !isempty(app.slice.contour_u1)) || !isempty(app.nulls))
+            (
+            (app.show_contours && !isempty(app.slice.contour_u1)) ||
+                !isempty(app.nulls) || app.scene.chamber.enabled
+        )
         hm_rect = widget_rect(ui, hm_id)
         if hm_rect.w > 20.0f0 && hm_rect.h > 20.0f0
             ir = Strata._heatmap_img_rect(hm_rect, "", true)
@@ -833,6 +897,71 @@ function render_app!(
                             list, Line(Strata.Vec2(x1, y1), Strata.Vec2(x2, y2)),
                             Stroke(c_col, 1.0f0)
                         )
+                    end
+                end
+                ch = app.scene.chamber
+                if ch.enabled
+                    wcol = light ? rgba(30, 41, 59, 230) : rgba(226, 232, 240, 220)
+                    to_px(u, v) = Strata.Vec2(
+                        ir.x + Float32((u - app.slice.xmin) / du) * ir.w,
+                        ir.y + Float32(1.0 - (v - app.slice.ymin) / dv) * ir.h,
+                    )
+                    rw, zw, rin = ch.radius, ch.half_length, ch.inner_radius
+                    if app.slice_plane == SLICE_PLANE_RZ
+                        p1 = to_px(rin, -zw)
+                        p2 = to_px(rw, -zw)
+                        p3 = to_px(rw, zw)
+                        p4 = to_px(rin, zw)
+                        draw!(list, Line(p1, p2), Stroke(wcol, 2.0f0))
+                        draw!(list, Line(p2, p3), Stroke(wcol, 2.0f0))
+                        draw!(list, Line(p3, p4), Stroke(wcol, 2.0f0))
+                        if rin > 0.0
+                            draw!(list, Line(p4, p1), Stroke(wcol, 2.0f0))
+                        end
+                    elseif app.slice_plane == SLICE_PLANE_XZ ||
+                            app.slice_plane == SLICE_PLANE_YZ
+                        off = if app.slice_plane == SLICE_PLANE_XZ
+                            sf = Float64(app.slice_frac)
+                            app.scene.bmin.y + sf * (app.scene.bmax.y - app.scene.bmin.y)
+                        else
+                            sf = Float64(app.slice_frac)
+                            app.scene.bmin.x + sf * (app.scene.bmax.x - app.scene.bmin.x)
+                        end
+                        if abs(off) <= rw
+                            hw = sqrt(max(rw * rw - off * off, 0.0))
+                            p1 = to_px(-hw, -zw)
+                            p2 = to_px(hw, -zw)
+                            p3 = to_px(hw, zw)
+                            p4 = to_px(-hw, zw)
+                            draw!(list, Line(p1, p2), Stroke(wcol, 2.0f0))
+                            draw!(list, Line(p2, p3), Stroke(wcol, 2.0f0))
+                            draw!(list, Line(p3, p4), Stroke(wcol, 2.0f0))
+                            draw!(list, Line(p4, p1), Stroke(wcol, 2.0f0))
+                        end
+                    elseif app.slice_plane == SLICE_PLANE_XY
+                        z_sl = app.scene.bmin.z +
+                            Float64(app.slice_frac) * (app.scene.bmax.z - app.scene.bmin.z)
+                        if abs(z_sl) <= zw
+                            nseg = 48
+                            prev = to_px(rw, 0.0)
+                            for k in 1:nseg
+                                th = 2.0 * Float64(pi) * Float64(k) / Float64(nseg)
+                                st, ct = sincos(th)
+                                cur = to_px(rw * ct, rw * st)
+                                draw!(list, Line(prev, cur), Stroke(wcol, 2.0f0))
+                                prev = cur
+                            end
+                            if rin > 0.0
+                                prev_i = to_px(rin, 0.0)
+                                for k in 1:nseg
+                                    th = 2.0 * Float64(pi) * Float64(k) / Float64(nseg)
+                                    st, ct = sincos(th)
+                                    cur_i = to_px(rin * ct, rin * st)
+                                    draw!(list, Line(prev_i, cur_i), Stroke(wcol, 1.6f0))
+                                    prev_i = cur_i
+                                end
+                            end
+                        end
                     end
                 end
                 for np in app.nulls

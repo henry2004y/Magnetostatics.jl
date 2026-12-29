@@ -27,10 +27,10 @@ function _send_task!(host::Strata.ShmBridge, task_id::Int32; grid_n::Int64 = Int
 end
 
 @testset "MagnetostaticsWorker" begin
-    @testset "All 6 solvers via in-memory ShmBridge" begin
+    @testset "All 7 solvers via in-memory ShmBridge" begin
         host, worker = Strata.shm_create_inmemory(mg_shm_spec())
         st = WorkerEngineState()
-        for tid in Int32(1):Int32(6)
+        for tid in Int32(1):Int32(7)
             _send_task!(host, tid; grid_n = Int64(10))
             if tid == WORKER_TASK_RECON_GSR
                 did = @test_nowarn worker_handle_step!(st, worker)
@@ -148,6 +148,13 @@ end
         @test Strata.shm_acquire!(host)
         @test Strata.shm_reader_table_cell(host, 3, 1) == "Int RMS"
         @test Strata.shm_reader_table_cell(host, 5, 1) == "Max |B_ind|"
+
+        # Conducting cylinder reports wall flux residual and dominant τ₁
+        _send_task!(host, WORKER_TASK_CONDUCTING_CYLINDER; grid_n = Int64(10))
+        @test worker_handle_step!(st2, worker)
+        @test Strata.shm_acquire!(host)
+        @test Strata.shm_reader_table_cell(host, 7, 1) == "τ₁"
+        @test Strata.shm_reader_table_cell(host, 7, 3) == "ms"
 
         Strata.shm_close!(worker)
         Strata.shm_close!(host)

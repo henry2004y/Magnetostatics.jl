@@ -65,6 +65,21 @@ using LinearAlgebra
     # Plasma current alters Bz at the midplane
     @test all(isfinite, flare_plasma(r_mid))
     @test B_plasma[3] != flare(r_off_p)[3]
+
+    # Vacuum chamber integration smoke test
+    chamber = ConductingCylinder(
+        1.15, 0.6; n_axial = 16, n_radial = 8,
+        resistivity = 7.2e-7, wall_thickness = 9.4e-3
+    )
+    f_ch = solve(chamber, flare_plasma; screen_ef = false)
+    @test all(isfinite, f_ch(r_mid))
+    @test in_chamber(chamber, r_mid)
+    @test !in_chamber(chamber, SVector(1.3, 0.0, 0.7))
+    ecf = solve_eddy_currents(
+        chamber, flare_plasma, t -> 1.0, range(0.0, 5.0e-3; length = 6);
+        screen_ef = false, initial_currents = :flux_conserving
+    )
+    @test all(isfinite, ecf(r_mid, 2.5e-3))
 end
 
 end # module test_flare

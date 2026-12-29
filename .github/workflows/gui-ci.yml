@@ -87,4 +87,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          julia --startup-file=no --project=apps/MagnetostaticsGUI/worker -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+          julia --startup-file=no --project=apps/MagnetostaticsGUI/worker -e 'using Pkg; Pkg.develop(path = "."); Pkg.instantiate(); Pkg.test()'

@@ -31,13 +31,16 @@ an illustrative midplane plasma current layer, with a matching R-Z section
 and nominal coil coordinates.](../assets/flare_geometry.svg)
 
 *Idealized geometry used in this demo, not an engineering drawing of the device.*
-The left panel shows how the coils encircle the symmetry axis; the right panel
-cuts through those rings at fixed toroidal angle to give the $(R, Z)$ view used
+The left panel shows how the coils and vessel encircle the symmetry axis; the right
+panel cuts through them at fixed toroidal angle to give the $(R, Z)$ view used
 in the field plots below. The red rings represent the flux cores containing the
-PF coils, and the larger blue rings represent the external EF coils. The orange
-ring illustrates the optional midplane plasma current layer, not a hardware coil;
-it is absent from the vacuum-field basic setup (`I_p = 0`). Coil thicknesses and
-the plasma layer width are schematic; the vacuum vessel, supports, and diagnostics
+PF coils inside the cylindrical Type 304 stainless-steel vacuum vessel, and the
+larger blue rings represent the external EF coils outside it. The orange ring
+illustrates the optional midplane plasma current layer, not a hardware coil; it
+is absent from the vacuum-field basic setup (`I_p = 0`). The demo vessel
+($R = 1.15$ m, $Z = \pm 0.60$ m) keeps the default EF coils outside; the real
+PPPL vessel has outer radius $\approx 1.50$ m, cylindrical half-length
+$\approx 1.23$ m, and wall thickness $\approx 9.4$ mm. Supports and diagnostics
 are omitted.
 
 The magnetic topology in the poloidal plane is characterized by the poloidal flux function:
@@ -347,6 +350,136 @@ Legend(
 )
 
 fig3
+```
+
+## Vacuum Chamber & Ideal Flux Conservation
+
+On fast reconnection timescales ($\tau_{\text{rec}} \ll \tau_w$), the conducting
+stainless-steel vessel wall traps the poloidal flux from the internal PF flux cores
+and plasma current sheet ($\psi_{\text{fast}}|_{\text{wall}} = 0$), while the
+slow/DC external EF coils soak through the wall prior to the discharge. Modeling
+this two-timescale physics with [`ConductingCylinder`](@ref) and
+`screen_ef = false` induces toroidal wall eddy currents $K_\phi(s)$ that compress
+the outer flux surfaces and shift the midplane X-point inward.
+
+```@example flare
+chamber = ConductingCylinder(
+    1.15, 0.60; n_axial = 30, n_radial = 15,
+    resistivity = 7.2e-7, wall_thickness = 9.4e-3
+)
+flare_ch = solve(chamber, flare; screen_ef = false)
+r_wall, z_wall = chamber_outline(chamber)
+
+Rs_ch = range(0.20, 1.45, length = 120)
+Zs_ch = range(-0.78, 0.78, length = 120)
+psi_free_ch = [poloidal_flux(flare, SVector(R, 0.0, Z)) for R in Rs_ch, Z in Zs_ch]
+psi_wall_ch = [poloidal_flux(flare_ch, SVector(R, 0.0, Z)) for R in Rs_ch, Z in Zs_ch]
+Rx_free = find_xpoint(flare; Rmin = 0.5, Rmax = 1.35)
+Rx_wall = find_xpoint(flare_ch; Rmin = 0.5, Rmax = 1.12)
+
+fig_ch = Figure(size = (1280, 480), fontsize = 14)
+ax_c1 = Axis(
+    fig_ch[1, 1], xlabel = "R [m]", ylabel = "Z [m]", aspect = DataAspect(),
+    title = "Free Space\nX-Point R = $(round(Rx_free, digits = 3)) m"
+)
+contour!(ax_c1, Rs_ch, Zs_ch, psi_free_ch, levels = 24, colormap = :viridis)
+contour!(
+    ax_c1, Rs_ch, Zs_ch, psi_free_ch,
+    levels = [poloidal_flux(flare, SVector(Rx_free, 0.0, 0.0))],
+    color = :crimson, linewidth = 2.2, linestyle = :dash
+)
+lines!(ax_c1, r_wall, z_wall, color = (:slategray, 0.6), linestyle = :dot, linewidth = 2)
+scatter!(ax_c1, [Point2f(Rx_free, 0.0)], marker = :xcross, color = :gold,
+    strokecolor = :black, strokewidth = 1.8, markersize = 18)
+
+ax_c2 = Axis(
+    fig_ch[1, 2], xlabel = "R [m]", aspect = DataAspect(),
+    title = "Ideal Conducting Chamber\nX-Point R = $(round(Rx_wall, digits = 3)) m"
+)
+contour!(ax_c2, Rs_ch, Zs_ch, psi_wall_ch, levels = 24, colormap = :viridis)
+contour!(
+    ax_c2, Rs_ch, Zs_ch, psi_wall_ch,
+    levels = [poloidal_flux(flare_ch, SVector(Rx_wall, 0.0, 0.0))],
+    color = :crimson, linewidth = 2.2, linestyle = :dash
+)
+lines!(ax_c2, r_wall, z_wall, color = :darkslategray, linewidth = 3)
+scatter!(ax_c2, [Point2f(Rx_wall, 0.0)], marker = :xcross, color = :gold,
+    strokecolor = :black, strokewidth = 1.8, markersize = 18)
+
+mesh_ch = flare_ch.wall_currents.mesh
+K_phi = surface_current_density(flare_ch) ./ 1.0e3
+outer_idx = findall(==(:outer), mesh_ch.segment)
+ax_c3 = Axis(
+    fig_ch[1, 3], xlabel = "Outer wall Z [m]", ylabel = "K_ϕ [kA/m]",
+    title = "Induced Wall Eddy Current"
+)
+lines!(ax_c3, mesh_ch.Z[outer_idx], K_phi[outer_idx], color = :navy, linewidth = 2.4)
+fig_ch
+```
+
+## Finite-Resistivity Time-Dependent Eddy Currents
+
+For the full-scale PPPL Type 304 stainless-steel vessel ($R = 1.50$ m,
+half-length $1.23$ m, thickness $9.4$ mm, resistivity
+$\eta = 7.2 \times 10^{-7}\,\Omega\cdot\text{m}$), the resistive wall $L/R$
+eigenmodes computed by [`wall_time_constants`](@ref) have a dominant decay time
+of roughly $10$–$14$ ms. [`solve_eddy_currents`](@ref) integrates the coupled
+circuit equations $\mathbf{M}\dot{\mathbf{I}}_w + \tilde{\mathbf{R}}\mathbf{I}_w
+= -\dot{\boldsymbol{\psi}}_{\text{inc}}$ using Crank-Nicolson time stepping.
+
+```@example flare
+pppl_chamber = ConductingCylinder(
+    1.50, 1.23; n_axial = 28, n_radial = 14,
+    resistivity = 7.2e-7, wall_thickness = 9.4e-3
+)
+taus = wall_time_constants(pppl_chamber)
+println("Dominant wall L/R time constants [ms]: ", round.(taus[1:3] .* 1e3; digits = 2))
+
+flare_pppl = FLARECoils(;
+    R_pf = 0.75, z_pf = 0.40, I_pf = 45.0e3,
+    R_ef = 1.65, z_ef = 0.90, I_ef = 12.0e3
+)
+t_rise = 2.0e-3
+times_eddy = range(0.0, 0.04; length = 81)
+pf_wave(t) = min(1.0, t / t_rise)
+ecf = solve_eddy_currents(
+    pppl_chamber, flare_pppl, pf_wave, times_eddy;
+    screen_ef = false, initial_currents = :zero, method = :crank_nicolson
+)
+
+r_probe = SVector(1.05, 0.0, 0.0)
+bz_eddy = [ecf(r_probe, t)[3] * 1e3 for t in times_eddy]
+bz_free = [
+    (pf_wave(t) * FLARECoils(; R_pf = 0.75, z_pf = 0.40, I_pf = 45.0e3, I_ef = 0.0) +
+        FLARECoils(; I_pf = 0.0, R_ef = 1.65, z_ef = 0.90, I_ef = 12.0e3))(r_probe)[3] * 1e3
+    for t in times_eddy
+]
+p_ohm = [ohmic_power(ecf, t) / 1e3 for t in times_eddy]
+i_wall_tot = [sum(abs, wall_currents(ecf, t)) / 1e3 for t in times_eddy]
+
+fig_eddy = Figure(size = (1250, 420), fontsize = 14)
+Rs_p = range(0.2, 1.85, length = 70)
+Zs_p = range(-1.4, 1.4, length = 70)
+rp_wall, zp_wall = chamber_outline(pppl_chamber)
+for (col, t_snap) in enumerate((0.002, 0.010, 0.035))
+    psi_t = [poloidal_flux(ecf, SVector(R, 0.0, Z), t_snap) for R in Rs_p, Z in Zs_p]
+    ax = Axis(
+        fig_eddy[1, col], xlabel = "R [m]", ylabel = col == 1 ? "Z [m]" : "",
+        aspect = DataAspect(), title = "t = $(round(t_snap * 1e3; digits = 0)) ms"
+    )
+    contour!(ax, Rs_p, Zs_p, psi_t, levels = 20, colormap = :viridis)
+    lines!(ax, rp_wall, zp_wall, color = :darkslategray, linewidth = 2.5)
+end
+ax_tr = Axis(
+    fig_eddy[1, 4], xlabel = "Time [ms]", ylabel = "B_z [mT] / P_Ω [kW]",
+    title = "Midplane B_z Lag & Ohmic Power"
+)
+t_ms = collect(times_eddy) .* 1e3
+lines!(ax_tr, t_ms, bz_eddy, color = :crimson, linewidth = 2.2, label = "B_z (vessel)")
+lines!(ax_tr, t_ms, bz_free, color = (:crimson, 0.45), linestyle = :dash, label = "B_z (free)")
+lines!(ax_tr, t_ms, p_ohm, color = :navy, linewidth = 2.0, label = "P_Ω [kW]")
+axislegend(ax_tr, position = :rb, framevisible = false)
+fig_eddy
 ```
 
 ## Reconstructing from Sparse Probe Measurements
@@ -666,3 +799,71 @@ vacuum background without nearby coils, `vacuum_degree` adds low-order polynomia
 solutions of $\Delta^*\psi = 0$ as an alternative to virtual filaments.
 Reconstruction is restricted to the specified domain and does not assume zero
 field at its boundary.
+
+### Chamber-Constrained Probe Reconstruction
+
+When probes sit inside an ideal conducting vessel where the fast flux vanishes on
+the wall ($\psi_{\text{total}}|_{\text{wall}} = \psi_{\text{EF}}$), constraining
+the poloidal flux near the outer wall via `boundary_positions` and `boundary_flux`
+and placing virtual `filament_positions` along the vessel wall anchors the
+exterior field and sharply reduces reconstruction error when probe access is sparse.
+As in the earlier reconstruction section, the domain stays inside the vessel and
+between the flux cores so neither the PF filaments nor the discrete wall rings sit
+inside the reconstruction region.
+
+```@example flare
+Rc_min, Rc_max = 0.45, 1.10
+Zc_min, Zc_max = -0.28, 0.28
+wall_fil = rz_matrix(rectangle_points(Rc_min - 0.1, Rc_max + 0.05, Zc_min - 0.1, Zc_max + 0.1, 48))
+ch_probe_rz = vcat(
+    [(R, Z) for R in range(0.48, 0.96; length = 8) for Z in range(0.0, 0.25; length = 6)],
+    [(R, Z) for R in range(0.48, 0.96; length = 4) for Z in range(-0.25, -0.25 / 3; length = 2)],
+)
+probe_ch_B = reduce(vcat, [
+    permutedims(collect(flare_ch(SVector(R, 0.0, Z)))) for (R, Z) in ch_probe_rz
+])
+ch_coll = rz_matrix([(R, Z) for R in Rc_min:0.05:Rc_max for Z in Zc_min:0.05:Zc_max])
+ch_centers = rz_matrix([(R, Z) for R in Rc_min:0.08:Rc_max for Z in Zc_min:0.08:Zc_max])
+wall_z = range(Zc_min, Zc_max; length = 15)
+wall_rz = rz_matrix([(Rc_max, z) for z in wall_z])
+wall_psi = [poloidal_flux(flare_ch, SVector(Rc_max, 0.0, z)) for z in wall_z]
+
+fit_ch_unconstrained = reconstruct_axisymmetric_field(
+    rz_matrix(ch_probe_rz), probe_ch_B;
+    domain = (Rc_min, Rc_max, Zc_min, Zc_max),
+    length_scale = 0.14,
+    basis_centers = ch_centers,
+    filament_positions = wall_fil,
+    current_positions = ch_coll,
+    current_density = zeros(size(ch_coll, 1)),
+    current_uncertainties = fill(1.0e3, size(ch_coll, 1)),
+    regularization = 1.0e2,
+    uncertainties = fill(5.0e-4, size(probe_ch_B)),
+    algorithm = QRFactorization()
+)
+fit_ch_constrained = reconstruct_axisymmetric_field(
+    rz_matrix(ch_probe_rz), probe_ch_B;
+    domain = (Rc_min, Rc_max, Zc_min, Zc_max),
+    length_scale = 0.14,
+    basis_centers = ch_centers,
+    filament_positions = wall_fil,
+    boundary_positions = wall_rz,
+    boundary_flux = wall_psi,
+    boundary_uncertainties = fill(1.0e-4, length(wall_psi)),
+    current_positions = ch_coll,
+    current_density = zeros(size(ch_coll, 1)),
+    current_uncertainties = fill(1.0e3, size(ch_coll, 1)),
+    regularization = 1.0e2,
+    uncertainties = fill(5.0e-4, size(probe_ch_B)),
+    algorithm = QRFactorization()
+)
+
+val_pts = [SVector(R, 0.0, Z) for R in range(Rc_min, Rc_max; length = 25)
+           for Z in range(Zc_min, Zc_max; length = 19)]
+err_u = sqrt(sum(p -> sum(abs2, fit_ch_unconstrained(p) - flare_ch(p)), val_pts) /
+             sum(p -> sum(abs2, flare_ch(p)), val_pts))
+err_c = sqrt(sum(p -> sum(abs2, fit_ch_constrained(p) - flare_ch(p)), val_pts) /
+             sum(p -> sum(abs2, flare_ch(p)), val_pts))
+println("Held-out |ΔB|/|B| unconstrained: ", round(100 * err_u; digits = 2), " %")
+println("Held-out |ΔB|/|B| chamber BC:    ", round(100 * err_c; digits = 2), " %")
+```
