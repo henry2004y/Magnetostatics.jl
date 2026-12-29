@@ -29,6 +29,8 @@ reconstructing fields from sparse measurements. The package includes:
 - **Magnetosphere models** — planetary dipoles, magnetopause shielding, magnetotail, and interplanetary magnetic field (IMF) components.
 - **Tokamaks** — analytical magnetic field models for toroidal/poloidal coils, central solenoids, and q-profile based configurations.
 - **Analytical fields** — closed-form models for Harris current sheets (asymmetric, force-free), magnetic dipoles, mirrors, pinches, and circular current loops.
+- **Conducting boundary solvers** — ideal flux conservation and resistive eddy-current evolution for axisymmetric chambers (`ConductingCylinder`).
+- **Interactive Desktop GUI (`MagnetostaticsGUI`)** — standalone Strata.jl desktop app for 3D field design, 2D slices, null/X/O-point detection, optional solver worker dispatch, MCP agent integration, and `TestParticleGUI` handoff.
 
 ## Installation
 
@@ -63,6 +65,28 @@ B = solve(BiotSavart(), wire, [0.0, 0.0, 0.5])
 B_exact = getB_loop([0.0, 0.0, 0.5], loop)
 ```
 
+## Interactive Desktop GUI
+
+[MagnetostaticsGUI](apps/MagnetostaticsGUI/README.md) is a standalone pure-Julia desktop
+app for designing 3D magnetic topologies interactively, inspecting 2D slices and
+null/X/O-points, exporting ParaView/`TestParticleGUI` `.vti` grids, and connecting AI
+agents over localhost MCP (`127.0.0.1:47322`).
+
+It is currently awaiting registration in the Julia General registry. On Julia 1.12+, you
+can install it immediately from GitHub via `Pkg.Apps`:
+
+```julia
+using Pkg
+Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
+```
+
+Once registered, `Pkg.Apps.add("MagnetostaticsGUI")` and prebuilt standalone bundles
+for `MagnetostaticsGUI-v*` on
+[GitHub Releases](https://github.com/henry2004y/Magnetostatics.jl/releases) will also be
+available. See the
+[Desktop GUI documentation](https://henry2004y.github.io/Magnetostatics.jl/dev/gui) for
+CLI options, worker setup, bundle instructions, and MCP configuration.
+
 ## Documentation
 
 For more detailed information on the API and usage, please refer to the [documentation](https://henry2004y.github.io/Magnetostatics.jl/dev).
@@ -71,6 +95,8 @@ For more detailed information on the API and usage, please refer to the [documen
   choose analytical models and numerical solvers from known sources and boundaries.
 - [Inverse methods](https://henry2004y.github.io/Magnetostatics.jl/dev/inverse/):
   compare reconstruction assumptions, measurement formats, constraints, and validation.
+- [Desktop GUI](https://henry2004y.github.io/Magnetostatics.jl/dev/gui):
+  install and use `MagnetostaticsGUI`, standalone bundles, the solver worker, and MCP.
 - [API reference](https://henry2004y.github.io/Magnetostatics.jl/dev/api):
   public interfaces grouped by forward construction, inverse reconstruction,
   and shared field diagnostics.

@@ -11,6 +11,7 @@ specified sources or potentials, and **inverse reconstruction** from measurement
 | Reconstruct a field from spatial probes or a spacecraft crossing | [Inverse methods](@ref inverse_methods) |
 | Compare axisymmetric, general 3D, spacecraft GSR, and ODIL assumptions | [Choosing an inverse method](@ref inverse_methods) |
 | Compute field geometry or guiding-center drift diagnostics | [Magnetic geometry](examples/magnetic_geometry.md) |
+| Design and inspect 3D magnetic fields interactively in a desktop app | [Desktop GUI](@ref gui_guide) |
 | Look up types, keyword arguments, or supported operations | [API reference](api.md) |
 
 Method guides explain assumptions, inputs, constraints, and validation.
@@ -40,6 +41,12 @@ B_exact = getB_loop(SVector(0.0, 0.0, 0.5), loop)
   Lightweight standalone core package (re-exported by `Magnetostatics.jl`) providing
   the abstract interfaces, field algebra, and core analytical field primitives without
   heavy numerical solver dependencies.
+- [MagnetostaticsGUI](https://github.com/henry2004y/Magnetostatics.jl/tree/main/apps/MagnetostaticsGUI):
+  Standalone interactive desktop GUI built on Strata.jl and `MagnetostaticsCore.jl` for
+  designing 3D magnetic field topologies, inspecting slices and nulls, running inverse
+  solvers via an optional worker, and handing off `.vti` grids to `TestParticleGUI`.
+  See the [Desktop GUI](@ref gui_guide) guide for setup (currently awaiting General
+  registry registration).
 - [FieldTracer.jl](https://github.com/henry2004y/FieldTracer.jl): Field-line tracing
   for analytical and reconstructed fields through a `(position, arc_length)` callback,
   and for numerical fields through component arrays on grids. See the
@@ -63,6 +70,7 @@ Pages = [
     "inverse/three_dimensional.md",
     "inverse/grad_shafranov.md",
     "inverse/odil.md",
+    "gui.md",
     "api.md",
 ]
 Depth = 2
