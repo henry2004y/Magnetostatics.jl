@@ -7,7 +7,9 @@ on:
   pull_request:
     paths:
       - 'apps/MagnetostaticsGUI/**'
+      - '!apps/MagnetostaticsGUI/**/*.md'
       - 'lib/MagnetostaticsCore/**'
+      - '!lib/MagnetostaticsCore/**/*.md'
       - '.github/workflows/release-gui.yml'
   workflow_dispatch:
     inputs:
@@ -111,11 +113,11 @@ jobs:
       - name: Upload bundle archive
         uses: actions/upload-artifact@v7
         with:
-          name: magnetostatics-gui-${{ matrix.os }}
           path: |
             apps/MagnetostaticsGUI/build/dist/*.dmg
             apps/MagnetostaticsGUI/build/dist/*.tar.gz
             apps/MagnetostaticsGUI/build/dist/*.zip
+          archive: false
           if-no-files-found: error
 
   verify:
@@ -130,6 +132,7 @@ jobs:
         with:
           pattern: magnetostatics-gui-*
           merge-multiple: true
+          skip-decompress: true
           path: dist
 
       - name: Verify single-level bundle archives
@@ -139,13 +142,22 @@ jobs:
 
           files = sorted(glob.glob("dist/magnetostatics-gui-*"))
           assert len(files) == 3, f"Expected 3 bundle archives, got {files}"
+          for f in files:
+              assert os.path.isfile(f), f"Expected regular file, got {f}"
+
           exts = {os.path.basename(f).split(".", 1)[1] for f in files}
           assert exts == {"dmg", "tar.gz", "zip"}, f"Unexpected extensions: {exts}"
+
           win_zip = [f for f in files if f.endswith(".zip")][0]
           with zipfile.ZipFile(win_zip) as zf:
               names = [n.replace("\\", "/") for n in zf.namelist()]
-          assert any(n.endswith("/bin/magnetostatics-gui.exe") for n in names)
-          print("Verified 3 bundle archives:", [os.path.basename(f) for f in files])
+          assert any(n.endswith("/bin/magnetostatics-gui.exe") for n in names), (
+              "Missing bin/magnetostatics-gui.exe in Windows zip"
+          )
+          assert not any(n.lower().endswith(".zip") for n in names), (
+              "Found nested .zip inside Windows zip"
+          )
+          print("Verified 3 single-level bundle archives:", [os.path.basename(f) for f in files])
           PY
 
   upload:
@@ -163,6 +175,7 @@ jobs:
         with:
           pattern: magnetostatics-gui-*
           merge-multiple: true
+          skip-decompress: true
           path: dist
 
       - name: Upload bundles to published GitHub Release
@@ -174,14 +187,51 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && inputs.create_release || false }}
         run: |
           set -euo pipefail
+          echo "Checking GitHub Release ${RELEASE_TAG}."
+          deadline=$((SECONDS + 900))
+          while true; do
+            outfile=$(mktemp)
+            errfile=$(mktemp)
+            if gh api --silent --include "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >"${outfile}" 2>"${errfile}"; then
+              :
+            fi
+            status=$(awk 'NR==1 { print $2; exit }' "${outfile}")
+            detail=$(cat "${errfile}")
+            rm -f "${outfile}" "${errfile}"
+            case "${status}" in
+              200)
+                echo "Published release ${RELEASE_TAG} exists."
+                break
+                ;;
+              404)
+                if [ "${CREATE_RELEASE}" = "true" ]; then
+                  echo "Creating GitHub Release ${RELEASE_TAG}."
+                  gh release create "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --title "${RELEASE_TAG}" --generate-notes
+                  break
+                fi
+                ;;
+              401|403)
+                echo "::error::GitHub rejected the token for release ${RELEASE_TAG} (HTTP ${status}). ${detail}"
+                exit 1
+                ;;
+            esac
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+              echo "::error::Published release ${RELEASE_TAG} was not available within 15 minutes (last HTTP status: ${status:-none})."
+              exit 1
+            fi
+            echo "Published release ${RELEASE_TAG} is not ready (HTTP ${status:-none}); retrying in 30s."
+            sleep 30
+          done
           shopt -s nullglob
           archives=(dist/magnetostatics-gui-*)
           if [ "${#archives[@]}" -ne 3 ]; then
             echo "::error::Expected 3 bundle archives in dist/, found ${#archives[@]}."
             exit 1
           fi
-          if [ "${CREATE_RELEASE}" = "true" ]; then
-            gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
-              gh release create "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --title "${RELEASE_TAG}" --generate-notes
-          fi
+          for f in "${archives[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Expected regular archive file in dist/, got: $f"
+              exit 1
+            fi
+          done
           gh release upload --clobber --repo "${GITHUB_REPOSITORY}" -- "${RELEASE_TAG}" "${archives[@]}"
