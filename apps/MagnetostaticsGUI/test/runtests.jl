@@ -222,6 +222,45 @@ using Test
             MagnetostaticsGUI.set_custom_expr!(s_expr, "Bx = 0\nBy = 0\nBz = 0.005")
             sc_expr = generate_julia_script(s_expr)
             @test occursin("_custom_expr", sc_expr) && occursin("src_expr", sc_expr)
+
+            # Custom expression + conducting chamber is rejected explicitly
+            s_expr.chamber = default_chamber(; enabled = true)
+            @test_throws ArgumentError generate_julia_script(s_expr)
+            @test !write_julia_script(joinpath(tmp, "expr_ch.jl"), s_expr)
+
+            # Dipole + chamber exports vector_potential on _CallableField
+            s_dc = TopologyScene(; preset_id = Int32(1))
+            empty!(s_dc.sources)
+            add_source!(s_dc, Int32(5))
+            s_dc.chamber = default_chamber(; enabled = true)
+            sc_dc = generate_julia_script(s_dc)
+            @test occursin("vector_potential(dip, r)", sc_dc)
+
+            # TorusKnot + chamber exports vector_potential on _CallableField
+            s_kc = TopologyScene(; preset_id = Int32(1))
+            empty!(s_kc.sources)
+            add_source!(s_kc, Int32(7))
+            s_kc.chamber = default_chamber(; enabled = true)
+            sc_kc = generate_julia_script(s_kc)
+            @test occursin("solve(VectorPotential(), wire_1, pos)", sc_kc)
+
+            # Multi-source FLARE + Loop splits fast/slow EF when screen_ef = false
+            s_mf = TopologyScene(; preset_id = Int32(5))
+            add_source!(s_mf, Int32(1))
+            sc_mf = generate_julia_script(s_mf)
+            @test occursin("src_1_fast", sc_mf) && occursin("src_1_slow", sc_mf) &&
+                occursin("unscreened_field = src_1_slow", sc_mf)
+
+            # JSON load clamps invalid inner_radius >= radius
+            s_bad_r = TopologyScene(; preset_id = Int32(5))
+            s_bad_r.chamber.radius = 0.5
+            s_bad_r.chamber.inner_radius = 0.8
+            p_br = joinpath(tmp, "bad_r.json")
+            @test save_project_json(p_br, s_bad_r)
+            s_ok_r = TopologyScene(; preset_id = Int32(1))
+            ok_br, err_br = load_project_json(p_br, s_ok_r)
+            @test ok_br && isempty(err_br)
+            @test s_ok_r.chamber.inner_radius < s_ok_r.chamber.radius
         end
     end
 

@@ -64,7 +64,7 @@ function _flare_active_field(
         bc::ConductingCylinder{Float64},
         chamber_on::Bool,
         time_ms::Float64,
-    )::ConductingChamberField{Float64, FLARECoils{Float64}, FLARECoils{Float64}}
+    )::ConductingChamberField{Float64, Float64, FLARECoils{Float64}, FLARECoils{Float64}}
     fast, slow = Magnetostatics._split_flare_sources(flare)
     if !chamber_on
         mesh = cylinder_mesh(bc)

@@ -78,10 +78,14 @@ end
         psi_ref = _fourier_bessel_psi_ind(R, z, a, I_cur, R_w)
         @test isapprox(psi_bem, psi_ref; rtol = 2.0e-3)
 
-        br_ref = -(_fourier_bessel_psi_ind(R, z + h, a, I_cur, R_w) -
-            _fourier_bessel_psi_ind(R, z - h, a, I_cur, R_w)) / (2 * h * R)
-        bz_ref = (_fourier_bessel_psi_ind(R + h, z, a, I_cur, R_w) -
-            _fourier_bessel_psi_ind(R - h, z, a, I_cur, R_w)) / (2 * h * R)
+        br_ref = -(
+            _fourier_bessel_psi_ind(R, z + h, a, I_cur, R_w) -
+                _fourier_bessel_psi_ind(R, z - h, a, I_cur, R_w)
+        ) / (2 * h * R)
+        bz_ref = (
+            _fourier_bessel_psi_ind(R + h, z, a, I_cur, R_w) -
+                _fourier_bessel_psi_ind(R - h, z, a, I_cur, R_w)
+        ) / (2 * h * R)
         B_ind = solve(BiotSavart(), asc, SA[R, 0.0, z])
         @test isapprox(B_ind[1], br_ref; rtol = 5.0e-3, atol = 1.0e-6)
         @test isapprox(B_ind[3], bz_ref; rtol = 5.0e-3, atol = 1.0e-6)
@@ -316,6 +320,123 @@ end
     )
     @test all(isfinite, wall_currents(ecf_be, tau1))
     @test length(surface_current_density(ecf_be, tau1)) == length(mesh.R)
+    @test isapprox(
+        vector_potential(ecf_be, pt), vector_potential(ecf_be, pt, 2 * tau1); rtol = 1.0e-12
+    )
+    @test isapprox(
+        poloidal_flux(ecf_be, pt), poloidal_flux(ecf_be, pt, 2 * tau1); rtol = 1.0e-12
+    )
+    @test current_density(ecf_be, pt) == SA[0.0, 0.0, 0.0]
+
+    # Float32 CurrentLoop with Float64 waveform promotes cleanly
+    loop32 = CurrentLoop(
+        0.6f0, 5.0f3, SA[0.0f0, 0.0f0, 0.0f0], SA[0.0f0, 0.0f0, 1.0f0]
+    )
+    ecf32 = solve_eddy_currents(
+        bc, loop32, _ -> 1.0, range(0.0, tau1; length = 6);
+        initial_currents = :flux_conserving
+    )
+    @test all(isfinite, ecf32(pt, 0.5 * tau1))
+
+    # unscreened_fn returning raw AbstractCurrentSource works for both (r, t) and at()
+    unscr_loop = CurrentLoop(1.3, 8.0e3, SA[0.0, 0.0, 0.7], SA[0.0, 0.0, 1.0])
+    ecf_ul = solve_eddy_currents(
+        bc, _ -> loop, [0.0, 0.3 * tau1, tau1];
+        unscreened_fn = _ -> unscr_loop, initial_currents = :flux_conserving
+    )
+    bound_ul = Magnetostatics.at(ecf_ul, 0.3 * tau1)
+    @test isapprox(bound_ul(pt), ecf_ul(pt, 0.3 * tau1); rtol = 1.0e-12)
+    @test isapprox(
+        vector_potential(bound_ul, pt), vector_potential(ecf_ul, pt, 0.3 * tau1);
+        rtol = 1.0e-12
+    )
+    @test isapprox(
+        poloidal_flux(bound_ul, pt), poloidal_flux(ecf_ul, pt, 0.3 * tau1); rtol = 1.0e-12
+    )
+    @test current_density(bound_ul, pt) == SA[0.0, 0.0, 0.0]
+
+    # Non-FLARE AbstractMagneticField + waveform and FLARE screen_ef = true
+    ecf_hh = solve_eddy_currents(
+        bc, HelmholtzCoil(0.5, 5.0e3), t -> t / tau1, [0.0, 0.4 * tau1, tau1]
+    )
+    @test all(isfinite, ecf_hh(pt, 0.5 * tau1))
+    ecf_fl_scr = solve_eddy_currents(
+        bc, FLARECoils(; I_pf = 40.0e3, I_ef = 10.0e3), _ -> 1.0,
+        range(0.0, tau1; length = 4); screen_ef = true, initial_currents = :flux_conserving
+    )
+    @test all(isfinite, ecf_fl_scr(pt, 0.5 * tau1))
+
+    # Argument validation error paths
+    @test_throws ArgumentError solve_eddy_currents(bc, loop, _ -> 1.0, [0.0])
+    @test_throws ArgumentError solve_eddy_currents(bc, loop, _ -> 1.0, [0.0, 0.0])
+    @test_throws ArgumentError solve_eddy_currents(
+        bc, loop, _ -> 1.0, [0.0, 1.0e-3]; method = :rk4
+    )
+    @test_throws ArgumentError solve_eddy_currents(
+        bc, loop, _ -> 1.0, [0.0, 1.0e-3]; initial_currents = :bogus
+    )
+    @test_throws ArgumentError solve_eddy_currents(
+        bc, loop, _ -> 1.0, [0.0, 1.0e-3]; initial_currents = zeros(3)
+    )
+    @test_throws ArgumentError Magnetostatics._cholesky_factor(zeros(2, 3))
+    @test_throws ArgumentError Magnetostatics._cholesky_factor([-1.0 0.0; 0.0 1.0])
+    @test_throws ArgumentError Magnetostatics._cholesky_solve(
+        [1.0 0.0; 0.0 1.0], zeros(3)
+    )
+end
+
+@testset "Shifted gauge invariance, on-wall flux, and core_radius" begin
+    # Shifted chamber in UniformField matches centered chamber to machine precision
+    u = UniformField(0.0, 0.0, 0.05)
+    bc0 = ConductingCylinder(SA[0.0, 0.0, 0.0], 1.0, 0.6; n_axial = 20, n_radial = 10)
+    bc1 = ConductingCylinder(SA[0.4, -0.3, 0.2], 1.0, 0.6; n_axial = 20, n_radial = 10)
+    f0 = solve(bc0, u)
+    f1 = solve(bc1, u)
+    @test isapprox(f1.wall_currents.currents, f0.wall_currents.currents; rtol = 1.0e-12)
+    pt0 = SA[0.35, 0.15, -0.1]
+    pt1 = pt0 + SA[0.4, -0.3, 0.2]
+    @test isapprox(f1(pt1), f0(pt0); rtol = 1.0e-12)
+    @test isapprox(poloidal_flux(f1, pt1), poloidal_flux(f0, pt0); rtol = 1.0e-12)
+
+    # Consistent finite-width panel flux on wall centers, off-center points, and axis
+    loop = CurrentLoop(0.55, 2.0e4, SA[0.0, 0.0, 0.1], SA[0.0, 0.0, 1.0])
+    f = solve(bc0, loop)
+    m = f.wall_currents.mesh
+    psi_inc = Magnetostatics._incident_flux_vector(loop, m)
+    psi_wall_eval = [poloidal_flux(f, SA[m.R[i], 0.0, m.Z[i]]) for i in eachindex(m.R)]
+    @test all(isfinite, psi_wall_eval)
+    @test maximum(abs, psi_wall_eval) / maximum(abs, psi_inc) < 2.0e-3
+    off_pt = SA[m.R[1] + 0.2 * m.ds[1] * m.tR[1], 0.0, m.Z[1] + 0.2 * m.ds[1] * m.tZ[1]]
+    @test isfinite(poloidal_flux(f.wall_currents, off_pt))
+    @test isfinite(poloidal_flux(f, off_pt))
+    @test poloidal_flux(f.wall_currents, SA[0.0, 0.0, 0.1]) == 0.0
+    @test isfinite(poloidal_flux(f.wall_currents, SA[1.0e-4, 0.0, 0.1]))
+
+    # Finite core_radius path for B, A, and poloidal_flux
+    f_cr = solve(bc0, loop; core_radius = 0.02)
+    bs_cr = BiotSavart(; core_radius = 0.02)
+    @test isapprox(
+        solve(bs_cr, f_cr.wall_currents, pt0),
+        solve(BiotSavart(), f_cr.wall_currents, pt0); rtol = 1.0e-12
+    )
+    @test isapprox(
+        solve(VectorPotential(), f_cr.wall_currents, pt0),
+        vector_potential(f_cr, pt0) - solve(VectorPotential(), loop, pt0); rtol = 1.0e-12
+    )
+    @test isfinite(poloidal_flux(f_cr.wall_currents, pt0))
+    @test isfinite(poloidal_flux(f_cr, pt0))
+    @test current_density(f_cr, pt0) == SA[0.0, 0.0, 0.0]
+
+    # Resistive eddy-current core_radius poloidal_flux path
+    bc_r = ConductingCylinder(
+        1.0, 0.6; n_axial = 12, n_radial = 6,
+        resistivity = 7.2e-7, wall_thickness = 9.4e-3
+    )
+    ecf_cr = solve_eddy_currents(
+        bc_r, loop, _ -> 1.0, range(0.0, 2.0e-3; length = 4);
+        initial_currents = :flux_conserving, core_radius = 0.02
+    )
+    @test isfinite(poloidal_flux(ecf_cr, pt0, 1.0e-3))
 end
 
 end # module test_conducting_cylinder

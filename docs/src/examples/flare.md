@@ -374,7 +374,7 @@ Rs_ch = range(0.20, 1.45, length = 120)
 Zs_ch = range(-0.78, 0.78, length = 120)
 psi_free_ch = [poloidal_flux(flare, SVector(R, 0.0, Z)) for R in Rs_ch, Z in Zs_ch]
 psi_wall_ch = [poloidal_flux(flare_ch, SVector(R, 0.0, Z)) for R in Rs_ch, Z in Zs_ch]
-Rx_free = find_xpoint(flare; Rmin = 0.5, Rmax = 1.12)
+Rx_free = find_xpoint(flare; Rmin = 0.5, Rmax = 1.35)
 Rx_wall = find_xpoint(flare_ch; Rmin = 0.5, Rmax = 1.12)
 
 fig_ch = Figure(size = (1280, 480), fontsize = 14)

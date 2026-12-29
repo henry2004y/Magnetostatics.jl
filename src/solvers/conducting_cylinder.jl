@@ -138,7 +138,7 @@ function chamber_outline(bc::ConductingCylinder{T}) where {T}
     rin = bc.inner_radius
     zmin = zc - bc.half_length
     zmax = zc + bc.half_length
-    if bc.n_radial > 0
+    return if bc.n_radial > 0
         if rin == zero(T)
             Rs = T[zero(T), rw, rw, zero(T)]
             Zs = T[zmin, zmin, zmax, zmax]
@@ -311,40 +311,117 @@ end
 end
 
 @inline function _incident_poloidal_flux(source, R_loc, Z_loc, center)
-    pos = SVector(center[1] + R_loc, center[2], center[3] + Z_loc)
-    A = _eval_source_A(source, pos)
-    return R_loc * A[2]
+    FT = float(promote_type(typeof(R_loc), typeof(Z_loc), eltype(center)))
+    R = FT(R_loc)
+    R <= zero(FT) && return zero(FT)
+    z = FT(center[3]) + FT(Z_loc)
+    if center[1] == zero(center[1]) && center[2] == zero(center[2])
+        A = _eval_source_A(source, SVector(R, zero(FT), z))
+        return R * A[2]
+    end
+    cx, cy = FT(center[1]), FT(center[2])
+    Ap = _eval_source_A(source, SVector(cx + R, cy, z))
+    Am = _eval_source_A(source, SVector(cx - R, cy, z))
+    Aq = _eval_source_A(source, SVector(cx, cy + R, z))
+    Ar = _eval_source_A(source, SVector(cx, cy - R, z))
+    return (R / 4) * ((Ap[2] - Am[2]) + (Ar[1] - Aq[1]))
 end
 
 function _incident_flux_vector(source, mesh::AxisymmetricWallMesh{T}) where {T}
     n = length(mesh.R)
-    psi = Vector{T}(undef, n)
-    @inbounds for i in 1:n
-        psi[i] = T(_incident_poloidal_flux(source, mesh.R[i], mesh.Z[i], mesh.center))
+    psi1 = _incident_poloidal_flux(source, mesh.R[1], mesh.Z[1], mesh.center)
+    RT = float(promote_type(T, typeof(psi1)))
+    psi = Vector{RT}(undef, n)
+    psi[1] = RT(psi1)
+    @inbounds for i in 2:n
+        psi[i] = RT(_incident_poloidal_flux(source, mesh.R[i], mesh.Z[i], mesh.center))
     end
     return psi
 end
 
+function _panel_poloidal_flux(R, Z, Rj, Zj, dsj, tRj, tZj)
+    FT = float(promote_type(typeof(R), typeof(Z), typeof(Rj), typeof(Zj), typeof(dsj)))
+    Rf, Zf = FT(R), FT(Z)
+    Rjf, Zjf, dsjf = FT(Rj), FT(Zj), FT(dsj)
+    tRjf, tZjf = FT(tRj), FT(tZj)
+    dR = Rf - Rjf
+    dZ = Zf - Zjf
+    dist = hypot(dR, dZ)
+    if dist >= 3 * dsjf
+        return _ring_poloidal_flux(Rf, Zf, Rjf, Zjf)
+    end
+    a = FT(0.5) * dsjf
+    s_proj = dR * tRjf + dZ * tZjf
+    n_proj = abs(-dR * tZjf + dZ * tRjf)
+    if n_proj < FT(1.0e-10) * dsjf && abs(s_proj) <= a + FT(1.0e-10) * dsjf
+        s = clamp(s_proj, -a, a)
+        dp = a - s
+        dm = a + s
+        c = (FT(μ₀) / (2 * FT(π))) * Rf
+        tp = dp > zero(FT) ? dp * log(dp / a) : zero(FT)
+        tm = dm > zero(FT) ? dm * log(dm / a) : zero(FT)
+        acc = c * (one(FT) - (tp + tm) / (2 * a))
+        if dp > FT(1.0e-14) * a
+            w_sub = dp / (2 * a)
+            half_dp = FT(0.5) * dp
+            mid_p = s + half_dp
+            for q in 1:4
+                u = mid_p + half_dp * FT(_GL4_XI[q])
+                pq = _ring_poloidal_flux(Rf, Zf, Rjf + u * tRjf, Zjf + u * tZjf)
+                acc += w_sub * FT(0.5) * FT(_GL4_WI[q]) * (pq - c * log(a / abs(u - s)))
+            end
+        end
+        if dm > FT(1.0e-14) * a
+            w_sub = dm / (2 * a)
+            half_dm = FT(0.5) * dm
+            mid_m = -a + half_dm
+            for q in 1:4
+                u = mid_m + half_dm * FT(_GL4_XI[q])
+                pq = _ring_poloidal_flux(Rf, Zf, Rjf + u * tRjf, Zjf + u * tZjf)
+                acc += w_sub * FT(0.5) * FT(_GL4_WI[q]) * (pq - c * log(a / abs(u - s)))
+            end
+        end
+        return acc
+    end
+    acc = zero(FT)
+    for q in 1:4
+        u = a * FT(_GL4_XI[q])
+        acc += FT(0.5) * FT(_GL4_WI[q]) *
+            _ring_poloidal_flux(Rf, Zf, Rjf + u * tRjf, Zjf + u * tZjf)
+    end
+    return acc
+end
+
 """
-    AxisymmetricSurfaceCurrent{T <: AbstractFloat} <: AbstractCurrentSource
+    AxisymmetricSurfaceCurrent{TM <: AbstractFloat, TI <: Real} <: AbstractCurrentSource
 
 Discretized toroidal surface currents on an [`AxisymmetricWallMesh`](@ref).
 Each panel `i` carries toroidal current `currents[i]` [A] over arc length `ds[i]`.
 """
-struct AxisymmetricSurfaceCurrent{T <: AbstractFloat} <: AbstractCurrentSource
-    mesh::AxisymmetricWallMesh{T}
-    currents::Vector{T}
-    core_radius::T
+struct AxisymmetricSurfaceCurrent{
+        TM <: AbstractFloat, TI <: Real,
+    } <: AbstractCurrentSource
+    mesh::AxisymmetricWallMesh{TM}
+    currents::Vector{TI}
+    core_radius::TM
 end
 
-@inline _source_eltype(::AxisymmetricSurfaceCurrent{T}) where {T} = T
+function AxisymmetricSurfaceCurrent{T}(
+        mesh::AxisymmetricWallMesh{T}, currents::Vector{T}, core_radius::T
+    ) where {T <: AbstractFloat}
+    return AxisymmetricSurfaceCurrent{T, T}(mesh, currents, core_radius)
+end
+
+@inline function _source_eltype(::AxisymmetricSurfaceCurrent{TM, TI}) where {TM, TI}
+    return float(promote_type(TM, TI))
+end
 
 """
     surface_current_density(asc::AxisymmetricSurfaceCurrent) -> Vector
 
 Return the toroidal surface current density `K_φ = I_j / ds_j` [A/m] at each wall panel.
 """
-function surface_current_density(asc::AxisymmetricSurfaceCurrent{T}) where {T}
+function surface_current_density(asc::AxisymmetricSurfaceCurrent)
     return asc.currents ./ asc.mesh.ds
 end
 
@@ -354,16 +431,17 @@ function _eval_rings_B(
     ) where {T}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
-    FT = float(promote_type(T, eltype(currents), _pos_eltype(r), typeof(core_radius)))
+    CT = float(promote_type(T, eltype(currents)))
+    FT = float(promote_type(CT, _pos_eltype(r), typeof(core_radius)))
     B = zero(SVector{3, FT})
-    z_hat = SVector{3, T}(zero(T), zero(T), one(T))
-    cx, cy, cz = mesh.center[1], mesh.center[2], mesh.center[3]
+    z_hat = SVector{3, CT}(zero(CT), zero(CT), one(CT))
+    cx, cy, cz = CT(mesh.center[1]), CT(mesh.center[2]), CT(mesh.center[3])
     cr = FT(core_radius)
     @inbounds for j in eachindex(currents)
         Ij = currents[j]
         Ij == zero(Ij) && continue
         cl = _current_loop_unchecked(
-            mesh.R[j], Ij, SVector(cx, cy, cz + mesh.Z[j]), z_hat
+            CT(mesh.R[j]), CT(Ij), SVector(cx, cy, cz + CT(mesh.Z[j])), z_hat
         )
         B += getB_loop(r, cl; core_radius = cr)
     end
@@ -376,16 +454,17 @@ function _eval_rings_A(
     ) where {T}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
-    FT = float(promote_type(T, eltype(currents), _pos_eltype(r), typeof(core_radius)))
+    CT = float(promote_type(T, eltype(currents)))
+    FT = float(promote_type(CT, _pos_eltype(r), typeof(core_radius)))
     A = zero(SVector{3, FT})
-    z_hat = SVector{3, T}(zero(T), zero(T), one(T))
-    cx, cy, cz = mesh.center[1], mesh.center[2], mesh.center[3]
+    z_hat = SVector{3, CT}(zero(CT), zero(CT), one(CT))
+    cx, cy, cz = CT(mesh.center[1]), CT(mesh.center[2]), CT(mesh.center[3])
     cr = FT(core_radius)
     @inbounds for j in eachindex(currents)
         Ij = currents[j]
         Ij == zero(Ij) && continue
         cl = _current_loop_unchecked(
-            mesh.R[j], Ij, SVector(cx, cy, cz + mesh.Z[j]), z_hat
+            CT(mesh.R[j]), CT(Ij), SVector(cx, cy, cz + CT(mesh.Z[j])), z_hat
         )
         _, Aj = _loop_BE(
             r[1], r[2], r[3], cl, cr, nothing; need_B = false, need_A = true
@@ -414,7 +493,9 @@ function _eval_rings_psi(
     @inbounds for j in eachindex(currents)
         Ij = currents[j]
         Ij == zero(Ij) && continue
-        psi += Ij * _ring_poloidal_flux(R, Z, mesh.R[j], mesh.Z[j])
+        psi += Ij * _panel_poloidal_flux(
+            R, Z, mesh.R[j], mesh.Z[j], mesh.ds[j], mesh.tR[j], mesh.tZ[j]
+        )
     end
     return psi
 end
@@ -436,18 +517,18 @@ function poloidal_flux(asc::AxisymmetricSurfaceCurrent, r)
 end
 
 """
-    ConductingChamberField{T, S, U} <: AbstractMagneticField
+    ConductingChamberField{T, TI, S, U} <: AbstractMagneticField
 
 Total magnetic field produced by a screened source, an optional unscreened DC source,
 and the induced toroidal eddy currents on a [`ConductingCylinder`](@ref) wall.
 """
 struct ConductingChamberField{
-        T <: AbstractFloat, S, U <: AbstractMagneticField
+        T <: AbstractFloat, TI <: Real, S, U,
     } <: AbstractMagneticField
     chamber::ConductingCylinder{T}
     screened_source::S
     unscreened_source::U
-    wall_currents::AxisymmetricSurfaceCurrent{T}
+    wall_currents::AxisymmetricSurfaceCurrent{T, TI}
 end
 
 function (f::ConductingChamberField)(r)
@@ -455,7 +536,8 @@ function (f::ConductingChamberField)(r)
         f.wall_currents.mesh, f.wall_currents.currents,
         f.wall_currents.core_radius, r
     )
-    return _eval_source_B(f.screened_source, r) + f.unscreened_source(r) + B_wall
+    return _eval_source_B(f.screened_source, r) +
+        _eval_source_B(f.unscreened_source, r) + B_wall
 end
 
 function vector_potential(f::ConductingChamberField, r)
@@ -464,7 +546,7 @@ function vector_potential(f::ConductingChamberField, r)
         f.wall_currents.core_radius, r
     )
     return _eval_source_A(f.screened_source, r) +
-        vector_potential(f.unscreened_source, r) + A_wall
+        _eval_source_A(f.unscreened_source, r) + A_wall
 end
 
 function solve(::VectorPotential, f::ConductingChamberField, r)
@@ -475,14 +557,22 @@ function poloidal_flux(f::ConductingChamberField{T}, r) where {T}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
     FT = _promote_float(T, r)
-    dx = FT(r[1]) - f.chamber.center[1]
-    dy = FT(r[2]) - f.chamber.center[2]
-    A = vector_potential(f, r)
-    return dx * A[2] - dy * A[1]
+    c = f.chamber.center
+    dx = FT(r[1]) - c[1]
+    dy = FT(r[2]) - c[2]
+    R = hypot(dx, dy)
+    Z = FT(r[3]) - c[3]
+    psi_wall = _eval_rings_psi(
+        f.wall_currents.mesh, f.wall_currents.currents,
+        f.wall_currents.core_radius, r
+    )
+    return _incident_poloidal_flux(f.screened_source, R, Z, c) +
+        _incident_poloidal_flux(f.unscreened_source, R, Z, c) + psi_wall
 end
 
 function current_density(f::ConductingChamberField, r)
-    return _eval_source_J(f.screened_source, r) + current_density(f.unscreened_source, r)
+    return _eval_source_J(f.screened_source, r) +
+        _eval_source_J(f.unscreened_source, r)
 end
 
 function surface_current_density(f::ConductingChamberField)
@@ -519,7 +609,8 @@ function compute_surface_current(
     psi_inc = _incident_flux_vector(source, mesh)
     L = _cholesky_factor(M)
     I_w = _cholesky_solve(L, -psi_inc)
-    return AxisymmetricSurfaceCurrent{T}(mesh, I_w, T(core_radius))
+    TI = eltype(I_w)
+    return AxisymmetricSurfaceCurrent{T, TI}(mesh, I_w, T(core_radius))
 end
 
 function compute_surface_current(
@@ -718,9 +809,7 @@ end
     return s * source
 end
 @inline function _scale_source(source::CurrentLoop, s)
-    return _current_loop_unchecked(
-        source.radius, s * source.current, source.center, source.normal
-    )
+    return CurrentLoop(source.radius, s * source.current, source.center, source.normal)
 end
 
 function solve_eddy_currents(
@@ -917,11 +1006,31 @@ vector_potential(ecf::EddyCurrentField, r) = vector_potential(ecf, r, last(ecf.t
 function poloidal_flux(ecf::EddyCurrentField{T}, r, t::Real) where {T}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
+    k1, k2, w = _time_interp_idx(ecf.times, t)
+    omw = one(T) - w
     FT = _promote_float(T, r)
-    dx = FT(r[1]) - ecf.chamber.center[1]
-    dy = FT(r[2]) - ecf.chamber.center[2]
-    A = vector_potential(ecf, r, t)
-    return dx * A[2] - dy * A[1]
+    c = ecf.chamber.center
+    dx = FT(r[1]) - c[1]
+    dy = FT(r[2]) - c[2]
+    R = hypot(dx, dy)
+    Z = FT(r[3]) - c[3]
+    psi_wall = if ecf.core_radius > zero(T)
+        A = vector_potential(ecf, r, t)
+        return dx * A[2] - dy * A[1]
+    else
+        acc = zero(FT)
+        @inbounds for j in eachindex(ecf.mesh.R)
+            Ij = omw * ecf.currents[j, k1] + w * ecf.currents[j, k2]
+            Ij == zero(T) && continue
+            acc += Ij * _panel_poloidal_flux(
+                R, Z, ecf.mesh.R[j], ecf.mesh.Z[j],
+                ecf.mesh.ds[j], ecf.mesh.tR[j], ecf.mesh.tZ[j]
+            )
+        end
+        acc
+    end
+    return _incident_poloidal_flux(ecf.source_fn(t), R, Z, c) +
+        _incident_poloidal_flux(ecf.unscreened_fn(t), R, Z, c) + psi_wall
 end
 
 poloidal_flux(ecf::EddyCurrentField, r) = poloidal_flux(ecf, r, last(ecf.times))

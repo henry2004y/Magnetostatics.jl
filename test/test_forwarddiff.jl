@@ -155,6 +155,21 @@ end
             g = ForwardDiff.gradient(r -> poloidal_flux(f_flux, r), pt)
             @test all(isfinite, g)
         end
+
+        # Differentiating ConductingCylinder solve w.r.t. source current
+        bc_fd = ConductingCylinder(1.15, 0.6; n_axial = 12, n_radial = 6)
+        pt_fd = SA[0.55, 0.25, 0.15]
+        I0 = 45.0e3
+        dBz_ad = ForwardDiff.derivative(
+            I -> solve(bc_fd, FLARECoils(; I_pf = I))(pt_fd)[3], I0
+        )
+        dI = 1.0
+        dBz_fd = (
+            solve(bc_fd, FLARECoils(; I_pf = I0 + dI))(pt_fd)[3] -
+                solve(bc_fd, FLARECoils(; I_pf = I0 - dI))(pt_fd)[3]
+        ) / (2 * dI)
+        @test isfinite(dBz_ad)
+        @test isapprox(dBz_ad, dBz_fd; rtol = 1.0e-7)
     end
 end
 

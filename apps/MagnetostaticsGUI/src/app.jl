@@ -393,6 +393,7 @@ function _render_sources_tab!(ui::UIContext, app::AppState)::Nothing
         )
         if abs(nwr - Float32(ch.radius)) > 1.0f-4
             ch.radius = Float64(nwr)
+            ch.inner_radius = min(ch.inner_radius, max(0.0, ch.radius - 0.05))
             app.dirty = true
         end
         nwz = ui_slider!(
