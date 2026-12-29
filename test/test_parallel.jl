@@ -33,15 +33,15 @@ end
             ms = MultiSource(wire, loop),
             pts_small = [SVector(0.1 * cos(i), 0.1 * sin(i), 0.15) for i in 1:10],
             pts_large = [
-                SVector(0.2 * cos(0.1 * i), 0.2 * sin(0.1 * i), 0.1 + 0.005 * i)
-                    for i in 1:80
-            ],
+            SVector(0.2 * cos(0.1 * i), 0.2 * sin(0.1 * i), 0.1 + 0.005 * i)
+                for i in 1:80
+        ],
             solvers = (
-                BiotSavart(),
-                BiotSavart(ConductingWall(3, -0.5)),
-                BiotSavart(PeriodicBoundary((2.5, 2.5, 0.0); n_images = (1, 1, 0))),
-                BiotSavart(PrescribedBoundary(r -> SA[0.0, 0.0, 1.0e-4])),
-            )
+            BiotSavart(),
+            BiotSavart(ConductingWall(3, -0.5)),
+            BiotSavart(PeriodicBoundary((2.5, 2.5, 0.0); n_images = (1, 1, 0))),
+            BiotSavart(PrescribedBoundary(r -> SA[0.0, 0.0, 1.0e-4])),
+        )
         for solver in solvers, src in (wire, loop, ms)
             for pts in (pts_small, pts_large)
                 B_batch = Magnetostatics.solve(solver, src, pts)
