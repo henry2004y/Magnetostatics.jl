@@ -26,6 +26,8 @@ struct TokamakCoils{T} <: AbstractMagneticField
     end
 end
 
+@inline _erf(x::Real) = ErrorFunctions.erf(x)
+
 @inline function (field::TokamakCoils{T})(r) where {T}
     FT = _promote_float(T, r)
     x, y, z = FT(r[1]), FT(r[2]), FT(r[3])
@@ -59,7 +61,7 @@ end
     dist_val = dist_sq > zero(FT) ? sqrt(dist_sq) : zero(FT)
 
     if dist_val > 1.0e-4
-        I2_r_plasma = FT(IPlasma * erf(dist_val / (σ * sqrt(FT(2)))))
+        I2_r_plasma = FT(IPlasma * _erf(dist_val / (σ * sqrt(FT(2)))))
         cl_plasma = _current_loop_unchecked(
             FT(R_p), I2_r_plasma,
             zero(SVector{3, FT}), SVector{3, FT}(zero(FT), zero(FT), one(FT))

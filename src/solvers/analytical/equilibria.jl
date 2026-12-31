@@ -96,10 +96,8 @@ struct TaylorState{T} <: AbstractMagneticField
     end
 end
 
-@inline _besselj0(x::Union{Float16, Float32, Float64}) = Bessels.besselj0(x)
-@inline _besselj0(x::Real) = SpecialFunctions.besselj0(x)
-@inline _besselj1(x::Union{Float16, Float32, Float64}) = Bessels.besselj1(x)
-@inline _besselj1(x::Real) = SpecialFunctions.besselj1(x)
+@inline _besselj0(x::Real) = Bessels.besselj0(float(x))
+@inline _besselj1(x::Real) = Bessels.besselj1(float(x))
 
 @inline function (field::TaylorState{T})(pos) where {T}
     FT = _promote_float(T, pos)

@@ -3,8 +3,8 @@ module Magnetostatics
 using LinearAlgebra
 using SparseArrays
 using StaticArrays
-using SpecialFunctions
 import Bessels
+import ErrorFunctions
 using FFTW
 using LinearSolve
 using PrecompileTools

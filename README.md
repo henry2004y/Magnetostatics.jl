@@ -42,7 +42,7 @@ Pkg.add("Magnetostatics")
 ```
 
 If you only need the lightweight analytical field primitives and field algebra
-without numerical solver dependencies (`FFTW`, `LinearSolve`, `SpecialFunctions`),
+without numerical solver dependencies (`FFTW`, `LinearSolve`, `Bessels`, `ErrorFunctions`),
 you can install [MagnetostaticsCore.jl](lib/MagnetostaticsCore/README.md) directly:
 
 ```julia
