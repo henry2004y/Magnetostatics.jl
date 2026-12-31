@@ -9,6 +9,9 @@ const SRC_HARRIS = Int32(8)
 const SRC_FADEEV = Int32(9)
 const SRC_SOLOVEV = Int32(10)
 const SRC_FLARE = Int32(11)
+const SRC_SPHERE_MAGNET = Int32(12)
+const SRC_CYLINDER_MAGNET = Int32(13)
+const SRC_CUBOID_MAGNET = Int32(14)
 
 const SOURCE_KIND_NAMES = String[
     "Current Loop",
@@ -22,6 +25,9 @@ const SOURCE_KIND_NAMES = String[
     "Fadeev Island",
     "Solov'ev Equilibrium",
     "FLARE Coils",
+    "Sphere Magnet",
+    "Cylinder Magnet",
+    "Cuboid Magnet",
 ]
 
 const PRESET_HELMHOLTZ = Int32(1)
@@ -32,6 +38,7 @@ const PRESET_FLARE = Int32(5)
 const PRESET_SOLOVEV = Int32(6)
 const PRESET_FADEEV = Int32(7)
 const PRESET_DIPOLE_GUIDE = Int32(8)
+const PRESET_CUBOID_MAGNET = Int32(9)
 
 const PRESET_NAMES = String[
     "Helmholtz",
@@ -42,6 +49,7 @@ const PRESET_NAMES = String[
     "Solov'ev Equilibrium",
     "Fadeev Island",
     "Tilted Dipole + Guide",
+    "Cuboid Magnet",
 ]
 
 mutable struct SourceSpec
@@ -114,12 +122,28 @@ function default_source(kind::Int32; label::String = "")::SourceSpec
             kind, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
             1.8, 1.5, 2.0, 1.2, 0.0, 0.0, 0.0,
         )
-    else
+    elseif kind == SRC_FLARE
         # SRC_FLARE: radius=R_pf, sep_or_len=z_pf, current=I_pf,
         # p1=R_ef, p2=z_ef, p3=I_ef, p4=I_p
         return SourceSpec(
             SRC_FLARE, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
             0.75, 0.4, 45.0e3, 1.3, 0.7, 12.0e3, 15.0e3,
+        )
+    elseif kind == SRC_SPHERE_MAGNET
+        return SourceSpec(
+            SRC_SPHERE_MAGNET, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
+            0.4, 0.0, 1.0e6, 0.0, 0.0, 0.0, 0.0,
+        )
+    elseif kind == SRC_CYLINDER_MAGNET
+        return SourceSpec(
+            SRC_CYLINDER_MAGNET, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
+            0.3, 0.8, 1.0e6, 0.0, 0.0, 0.0, 0.0,
+        )
+    else
+        # SRC_CUBOID_MAGNET: radius=lx, sep_or_len=lz, current=M, p1=ly
+        return SourceSpec(
+            SRC_CUBOID_MAGNET, true, nm, Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0),
+            0.5, 1.0, 1.0e6, 0.6, 0.0, 0.0, 0.0,
         )
     end
 end
@@ -288,7 +312,7 @@ function load_preset!(scene::TopologyScene, preset_id::Int32)::Nothing
         scene.bmax = Vec3(3.2, 1.5, 2.0)
         scene.roi_min = Vec3(-1.0, -0.2, -0.5)
         scene.roi_max = Vec3(1.0, 0.2, 0.5)
-    else
+    elseif pid == PRESET_DIPOLE_GUIDE
         st, ct = sincos(25.0 * (Float64(pi) / 180.0))
         d = SourceSpec(
             SRC_DIPOLE, true, "Tilted Dipole",
@@ -306,6 +330,12 @@ function load_preset!(scene::TopologyScene, preset_id::Int32)::Nothing
         scene.bmax = Vec3(2.0, 2.0, 2.0)
         scene.roi_min = Vec3(-0.6, -0.6, -0.6)
         scene.roi_max = Vec3(0.6, 0.6, 0.6)
+    else
+        push!(scene.sources, default_source(SRC_CUBOID_MAGNET; label = "Cuboid Magnet"))
+        scene.bmin = Vec3(-1.8, -1.8, -1.8)
+        scene.bmax = Vec3(1.8, 1.8, 1.8)
+        scene.roi_min = Vec3(-0.25, -0.25, -0.4)
+        scene.roi_max = Vec3(0.25, 0.25, 0.4)
     end
     scene.selected_source = Int32(1)
     if pid != PRESET_FLARE

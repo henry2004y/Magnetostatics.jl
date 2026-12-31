@@ -78,7 +78,7 @@ julia --project=apps/MagnetostaticsGUI apps/MagnetostaticsGUI/run.jl --with-work
 
 | Flag | Description |
 | :--- | :--- |
-| `--preset=1..8` | Initial preset (`1`: Helmholtz, `2`: Anti-Helmholtz (3D Null), `3`: Magnetic Mirror, `4`: Magnetic Bottle, `5`: FLARE Reconnection, `6`: Solov'ev Equilibrium, `7`: Fadeev Island, `8`: Tilted Dipole + Guide) |
+| `--preset=1..9` | Initial preset (`1`: Helmholtz, `2`: Anti-Helmholtz (3D Null), `3`: Magnetic Mirror, `4`: Magnetic Bottle, `5`: FLARE Reconnection, `6`: Solov'ev Equilibrium, `7`: Fadeev Island, `8`: Tilted Dipole + Guide, `9`: Cuboid Magnet) |
 | `--cpu` | Use the software CPU rasterizer instead of OpenGL 3.3 |
 | `--light` | Start in the light UI theme |
 | `--theme=dark\|light\|starship\|high-contrast` | Start with the specified UI theme preset |

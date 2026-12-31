@@ -332,6 +332,45 @@ function generate_julia_script(scene::TopologyScene)::String
                 write(io, ", I_p = "); print(io, s.p4)
                 write(io, ")\n")
             end
+        elseif k == SRC_SPHERE_MAGNET
+            write(io, nm); write(io, " = SphereMagnet(")
+            print(io, s.current); write(io, " * normalize("); write(io, n)
+            write(io, "), "); print(io, max(s.radius, 1.0e-4))
+            write(io, ", "); write(io, c); write(io, ")\n")
+        elseif k == SRC_CYLINDER_MAGNET
+            write(io, nm); write(io, " = CylinderMagnet(")
+            print(io, max(s.radius, 1.0e-4)); write(io, ", ")
+            print(io, max(s.sep_or_len, 1.0e-4)); write(io, ", ")
+            print(io, s.current); write(io, "; center = "); write(io, c)
+            write(io, ", normal = normalize("); write(io, n); write(io, "))\n")
+        elseif k == SRC_CUBOID_MAGNET
+            lx = max(s.radius, 1.0e-4)
+            ly = max(s.p1 > 0.0 ? s.p1 : s.radius, 1.0e-4)
+            lz = max(s.sep_or_len, 1.0e-4)
+            nh = vnormalize(s.normal)
+            if abs(nh.x) <= 1.0e-12 && abs(nh.y) <= 1.0e-12 && nh.z > 0.0
+                write(io, nm); write(io, " = CuboidMagnet(SA[")
+                print(io, lx); write(io, ", "); print(io, ly)
+                write(io, ", "); print(io, lz); write(io, "], SA[0.0, 0.0, ")
+                print(io, s.current); write(io, "]; center = "); write(io, c)
+                write(io, ")\n")
+            else
+                println(io, "begin")
+                write(io, "    nh = normalize("); write(io, n); write(io, ")\n")
+                println(
+                    io, "    ref = abs(nh[3]) < 0.9 ? SA[0.0, 0.0, 1.0] : ",
+                    "SA[1.0, 0.0, 0.0]"
+                )
+                println(io, "    vh = normalize(cross(nh, ref))")
+                println(io, "    uh = cross(vh, nh)")
+                println(io, "    rot = hcat(uh, vh, nh)")
+                write(io, "    "); write(io, nm); write(io, " = CuboidMagnet(SA[")
+                print(io, lx); write(io, ", "); print(io, ly)
+                write(io, ", "); print(io, lz); write(io, "], SA[0.0, 0.0, ")
+                print(io, s.current); write(io, "]; center = "); write(io, c)
+                write(io, ", rotation = rot)\n")
+                println(io, "end")
+            end
         end
     end
     if scene.use_custom_expr && scene.expr_ok

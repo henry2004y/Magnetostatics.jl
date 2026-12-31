@@ -916,4 +916,115 @@ using Test
             end
         end
     end
+
+    @testset "Permanent magnet sources and preset" begin
+        M0 = 1.0e6
+        b_cube_ref = (2.0 / 3.0) * MagnetostaticsCore.μ₀ * M0
+
+        # SphereMagnet: uniform interior, exact dipole exterior, finite psi, script export
+        s_sph = TopologyScene(; preset_id = Int32(1))
+        empty!(s_sph.sources)
+        add_source!(s_sph, MagnetostaticsGUI.SRC_SPHERE_MAGNET)
+        b_in = eval_b(s_sph, Vec3(0.1, -0.05, 0.08))
+        @test isapprox(b_in.z, b_cube_ref; rtol = 1.0e-12)
+        @test abs(b_in.x) < 1.0e-12 && abs(b_in.y) < 1.0e-12
+        R_sph = s_sph.sources[1].radius
+        dip_ref = Dipole(SA[0.0, 0.0, (4.0 * π / 3.0) * R_sph^3 * M0])
+        b_out = eval_b(s_sph, Vec3(0.8, 0.3, -0.2))
+        b_dip = dip_ref(SA[0.8, 0.3, -0.2])
+        @test isapprox(SVector(b_out.x, b_out.y, b_out.z), b_dip; rtol = 1.0e-12)
+        @test isfinite(eval_psi(s_sph, 0.25, 0.0, 0.1))
+        @test isfinite(eval_psi(s_sph, 0.8, 0.0, 0.2))
+        @test occursin("SphereMagnet(", generate_julia_script(s_sph))
+
+        # CylinderMagnet: exact on-axis formula, finite off-axis B & psi, script export
+        s_cyl = TopologyScene(; preset_id = Int32(1))
+        empty!(s_cyl.sources)
+        add_source!(s_cyl, MagnetostaticsGUI.SRC_CYLINDER_MAGNET)
+        R_cyl = s_cyl.sources[1].radius
+        L_cyl = s_cyl.sources[1].sep_or_len
+        b_cyl0 = eval_b(s_cyl, Vec3(0.0, 0.0, 0.0))
+        b_cyl_ref = MagnetostaticsCore.μ₀ * M0 * (0.5 * L_cyl) /
+            hypot(0.5 * L_cyl, R_cyl)
+        @test isapprox(b_cyl0.z, b_cyl_ref; rtol = 1.0e-12)
+        b_cyl_off = eval_b(s_cyl, Vec3(0.45, -0.2, 0.35))
+        @test all(isfinite, (b_cyl_off.x, b_cyl_off.y, b_cyl_off.z))
+        @test isfinite(eval_psi(s_cyl, 0.45, 0.0, 0.35))
+        @test occursin("CylinderMagnet(", generate_julia_script(s_cyl))
+
+        # CuboidMagnet: cube identity, edge-extension smoothness (PR #115), demag trace
+        s_cub = TopologyScene(; preset_id = Int32(9))
+        @test s_cub.sources[1].kind == MagnetostaticsGUI.SRC_CUBOID_MAGNET
+        cube_src = s_cub.sources[1]
+        cube_src.radius = 0.8
+        cube_src.p1 = 0.8
+        cube_src.sep_or_len = 0.8
+        @test isapprox(eval_b(s_cub, Vec3(0.0, 0.0, 0.0)).z, b_cube_ref; rtol = 1.0e-12)
+
+        # General cuboid: demagnetization trace sum Nx + Ny + Nz = 1
+        lx, ly, lz = 0.6, 1.0, 1.4
+        s_d = TopologyScene(; preset_id = Int32(9))
+        sd = s_d.sources[1]
+        sd.radius = lx; sd.p1 = ly; sd.sep_or_len = lz
+        sd.normal = Vec3(0.0, 0.0, 1.0)
+        bz_c = eval_b(s_d, Vec3(0.0, 0.0, 0.0)).z
+        # Same cuboid with M along local z rotated to world x and world y
+        sd.radius = lz; sd.p1 = ly; sd.sep_or_len = lx
+        sd.normal = Vec3(1.0, 0.0, 0.0)
+        bx_c = eval_b(s_d, Vec3(0.0, 0.0, 0.0)).x
+        sd.radius = lx; sd.p1 = lz; sd.sep_or_len = ly
+        sd.normal = Vec3(0.0, 1.0, 0.0)
+        by_c = eval_b(s_d, Vec3(0.0, 0.0, 0.0)).y
+        @test isapprox(
+            (bx_c + by_c + bz_c) / (MagnetostaticsCore.μ₀ * M0), 2.0; rtol = 1.0e-12,
+        )
+
+        # PR #115: smooth evaluation along cuboid edge extension
+        s_edge = TopologyScene(; preset_id = Int32(9))
+        se = s_edge.sources[1]
+        se.radius = lx; se.p1 = ly; se.sep_or_len = lz
+        pt_e = Vec3(0.5 * lx, 0.5 * ly, 1.2)
+        b_on = eval_b(s_edge, pt_e)
+        b_off = eval_b(s_edge, Vec3(pt_e.x + 1.0e-9, pt_e.y + 1.0e-9, pt_e.z + 1.0e-9))
+        @test isapprox(
+            SVector(b_on.x, b_on.y, b_on.z),
+            SVector(b_off.x, b_off.y, b_off.z);
+            rtol = 1.0e-7,
+        )
+        b_face = eval_b(s_edge, Vec3(0.0, 0.0, 0.5 * lz))
+        b_in_f = eval_b(s_edge, Vec3(0.0, 0.0, 0.5 * lz - 1.0e-8))
+        b_out_f = eval_b(s_edge, Vec3(0.0, 0.0, 0.5 * lz + 1.0e-8))
+        @test isapprox(b_face.z, 0.5 * (b_in_f.z + b_out_f.z); rtol = 1.0e-7)
+        @test occursin("CuboidMagnet(", generate_julia_script(s_edge))
+
+        # Rotated cuboid emits rotation matrix in exported script
+        st, ct = sincos(0.5)
+        se.normal = Vec3(st, 0.0, ct)
+        b_rot = eval_b(s_edge, Vec3(0.4, 0.1, 0.9))
+        @test all(isfinite, (b_rot.x, b_rot.y, b_rot.z))
+        sc_rot = generate_julia_script(s_edge)
+        @test occursin("CuboidMagnet(", sc_rot) && occursin("rotation = rot", sc_rot)
+
+        # JSON roundtrip with all three magnet sources + headless screenshot of preset 9
+        mktempdir() do tmp
+            s_all = TopologyScene(; preset_id = Int32(9))
+            add_source!(s_all, MagnetostaticsGUI.SRC_SPHERE_MAGNET)
+            add_source!(s_all, MagnetostaticsGUI.SRC_CYLINDER_MAGNET)
+            jp = joinpath(tmp, "magnets.json")
+            @test save_project_json(jp, s_all)
+            s_rt = TopologyScene(; preset_id = Int32(1))
+            ok, err = load_project_json(jp, s_rt)
+            @test ok && isempty(err)
+            @test s_rt.preset_id == Int32(9)
+            @test length(s_rt.sources) == 3
+            pt_q = Vec3(0.45, -0.25, 0.8)
+            @test MagnetostaticsGUI.vnorm(
+                eval_b(s_rt, pt_q) - eval_b(s_all, pt_q)
+            ) < 1.0e-12
+
+            shot_p = joinpath(tmp, "cuboid_magnet.png")
+            @test render_screenshot(shot_p; preset_id = Int32(9))
+            @test isfile(shot_p) && filesize(shot_p) > 1000
+        end
+    end
 end

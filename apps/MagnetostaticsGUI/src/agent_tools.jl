@@ -370,7 +370,7 @@ function agent_tool_schemas()::JsonVal
         ),
         _tool_def(
             "set_preset",
-            "Switch to one of the 8 built-in magnetic topology presets.",
+            "Switch to one of the built-in magnetic topology presets.",
             _schema_obj(
                 j_obj("preset" => j_obj("type" => j_str("string"))),
                 String["preset"],
@@ -388,6 +388,7 @@ function agent_tool_schemas()::JsonVal
                     "radius" => j_obj("type" => j_str("number")),
                     "sep_or_len" => j_obj("type" => j_str("number")),
                     "current" => j_obj("type" => j_str("number")),
+                    "p1" => j_obj("type" => j_str("number")),
                     "center" => j_obj("type" => j_str("array")),
                     "normal" => j_obj("type" => j_str("array")),
                 ),
@@ -539,6 +540,7 @@ function dispatch_agent_tool!(
             j_has(args, "sep_or_len") &&
                 (s.sep_or_len = j_f64_field(args, "sep_or_len", s.sep_or_len))
             j_has(args, "current") && (s.current = j_f64_field(args, "current", s.current))
+            j_has(args, "p1") && (s.p1 = j_f64_field(args, "p1", s.p1))
             if j_has(args, "center")
                 okc, cv = _parse_point_arr(j_get(args, "center"))
                 okc && (s.center = cv)
@@ -571,6 +573,7 @@ function dispatch_agent_tool!(
                     (s.sep_or_len = j_f64_field(args, "sep_or_len", s.sep_or_len))
                 j_has(args, "current") &&
                     (s.current = j_f64_field(args, "current", s.current))
+                j_has(args, "p1") && (s.p1 = j_f64_field(args, "p1", s.p1))
                 if j_has(args, "center")
                     okc, cv = _parse_point_arr(j_get(args, "center"))
                     okc && (s.center = cv)

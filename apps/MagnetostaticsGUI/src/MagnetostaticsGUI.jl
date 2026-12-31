@@ -2,7 +2,7 @@ module MagnetostaticsGUI
 
 using LinearAlgebra: cross, det, dot, norm, normalize
 using MagnetostaticsCore
-using MagnetostaticsCore: μ₀, μ0_4π, _current_loop_unchecked, _ellipke
+using MagnetostaticsCore: μ₀, μ0_4π, _current_loop_unchecked, _ellipke, _cel
 using StaticArrays: SA, SMatrix, SVector
 using Strata
 

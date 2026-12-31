@@ -337,34 +337,55 @@ function _render_sources_tab!(ui::UIContext, app::AppState)::Nothing
         app.dirty = true
     end
 
+    is_mag = s.kind == SRC_SPHERE_MAGNET || s.kind == SRC_CYLINDER_MAGNET ||
+        s.kind == SRC_CUBOID_MAGNET
+    is_cub = s.kind == SRC_CUBOID_MAGNET
     r_max = s.kind == SRC_SOLOVEV ? 3.5f0 : 2.5f0
+    r_lbl = is_cub ? "Width lx [m]" : "Radius / L [m]"
     nr = ui_slider!(
-        ui, widget_id("ms_s_rad"), "Radius / L [m]", Float32(s.radius),
+        ui, widget_id("ms_s_rad"), r_lbl, Float32(s.radius),
         0.05f0, r_max
     )
     if abs(nr - Float32(s.radius)) > 1.0f-4
         s.radius = Float64(nr)
         app.dirty = true
     end
+    sep_lbl = is_cub ? "Height lz [m]" : "Sep / Len / κ"
     nsep = ui_slider!(
-        ui, widget_id("ms_s_sep"), "Sep / Len / κ", Float32(s.sep_or_len),
+        ui, widget_id("ms_s_sep"), sep_lbl, Float32(s.sep_or_len),
         0.0f0, 3.5f0
     )
     if abs(nsep - Float32(s.sep_or_len)) > 1.0f-4
         s.sep_or_len = Float64(nsep)
         app.dirty = true
     end
-    i_hi = s.kind == SRC_FLARE ? 80.0f3 :
+    if is_cub
+        ly_cur = Float32(s.p1 > 0.0 ? s.p1 : s.radius)
+        nly = ui_slider!(
+            ui, widget_id("ms_s_p1"), "Depth ly [m]", ly_cur,
+            0.05f0, 2.5f0
+        )
+        if abs(nly - ly_cur) > 1.0f-4
+            s.p1 = Float64(nly)
+            app.dirty = true
+        end
+    end
+    i_hi = is_mag ? 2.0f6 :
         (
-            s.kind == SRC_DIPOLE ? 30.0f3 :
+            s.kind == SRC_FLARE ? 80.0f3 :
             (
-                s.kind == SRC_UNIFORM || s.kind == SRC_HARRIS || s.kind == SRC_FADEEV ?
-                0.05f0 : (s.kind == SRC_SOLOVEV ? 5.0f0 : 5.0f3)
+                s.kind == SRC_DIPOLE ? 30.0f3 :
+                (
+                    s.kind == SRC_UNIFORM || s.kind == SRC_HARRIS ||
+                    s.kind == SRC_FADEEV ?
+                    0.05f0 : (s.kind == SRC_SOLOVEV ? 5.0f0 : 5.0f3)
+                )
             )
         )
     i_lo = -i_hi
+    i_lbl = is_mag ? "Magnetization [A/m]" : "Current / Field"
     ni = ui_slider!(
-        ui, widget_id("ms_s_cur"), "Current / Field", Float32(s.current),
+        ui, widget_id("ms_s_cur"), i_lbl, Float32(s.current),
         i_lo, i_hi
     )
     if abs(ni - Float32(s.current)) > 1.0f-6 * max(1.0f0, i_hi)
