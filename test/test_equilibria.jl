@@ -4,7 +4,7 @@ using Test
 using Magnetostatics
 using StaticArrays
 using LinearAlgebra
-import Magnetostatics: besselj0, besselj1
+import Magnetostatics.Bessels: besselj0, besselj1
 
 
 @testset "Plasma Equilibria" begin

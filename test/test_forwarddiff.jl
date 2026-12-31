@@ -754,4 +754,73 @@ end
     end
 end
 
+@testset "Special function ForwardDiff rules" begin
+    let h = 1.0e-6
+        for x in (0.0, 1.0e-6, -1.5, 1.2)
+            d_erf = ForwardDiff.derivative(Magnetostatics._erf, x)
+            fd_erf = (Magnetostatics._erf(x + h) - Magnetostatics._erf(x - h)) / (2 * h)
+            @test isapprox(d_erf, fd_erf; rtol = 1.0e-7, atol = 1.0e-9)
+
+            d2_erf = ForwardDiff.derivative(
+                t -> ForwardDiff.derivative(Magnetostatics._erf, t), x
+            )
+            expected_d2_erf = (-4 * x / sqrt(π)) * exp(-x * x)
+            @test isapprox(d2_erf, expected_d2_erf; rtol = 1.0e-12, atol = 1.0e-12)
+
+            d_j0 = ForwardDiff.derivative(Magnetostatics._besselj0, x)
+            fd_j0 = (
+                Magnetostatics._besselj0(x + h) - Magnetostatics._besselj0(x - h)
+            ) / (2 * h)
+            @test isapprox(d_j0, fd_j0; rtol = 1.0e-7, atol = 1.0e-9)
+
+            d2_j0 = ForwardDiff.derivative(
+                t -> ForwardDiff.derivative(Magnetostatics._besselj0, t), x
+            )
+            expected_d2_j0 = x == 0.0 ? -0.5 :
+                -Magnetostatics._besselj0(x) + Magnetostatics._besselj1(x) / x
+            @test isapprox(d2_j0, expected_d2_j0; rtol = 1.0e-10, atol = 1.0e-10)
+
+            d_j1 = ForwardDiff.derivative(Magnetostatics._besselj1, x)
+            fd_j1 = (
+                Magnetostatics._besselj1(x + h) - Magnetostatics._besselj1(x - h)
+            ) / (2 * h)
+            @test isapprox(d_j1, fd_j1; rtol = 1.0e-7, atol = 1.0e-9)
+
+            d2_j1 = ForwardDiff.derivative(
+                t -> ForwardDiff.derivative(Magnetostatics._besselj1, t), x
+            )
+            fd2_j1 = (
+                ForwardDiff.derivative(Magnetostatics._besselj1, x + h) -
+                    ForwardDiff.derivative(Magnetostatics._besselj1, x - h)
+            ) / (2 * h)
+            @test isapprox(d2_j1, fd2_j1; rtol = 1.0e-6, atol = 1.0e-8)
+        end
+
+        @test ForwardDiff.derivative(Magnetostatics._erf, 0.5f0) isa Float32
+        @test ForwardDiff.derivative(Magnetostatics._besselj0, 0.5f0) isa Float32
+        @test ForwardDiff.derivative(Magnetostatics._besselj1, 0.5f0) isa Float32
+        @test ForwardDiff.derivative(Magnetostatics._besselj1, 0.0f0) === 0.5f0
+
+        x_dual = ForwardDiff.Dual(1.2, 1.0)
+        for fn in (
+                Magnetostatics._erf,
+                Magnetostatics._besselj0,
+                Magnetostatics._besselj1,
+            )
+            fn(x_dual)
+            @test (@allocated fn(x_dual)) == 0
+        end
+
+        r32 = SA[1.2f0, -0.5f0, 0.4f0]
+        ts32 = TaylorState(1.2f0, 1.7f0; center = SA[0.0f0, 0.0f0])
+        J_ts32 = ForwardDiff.jacobian(ts32, r32)
+        @test eltype(J_ts32) === Float32
+        @test all(isfinite, J_ts32)
+
+        J_tc32 = ForwardDiff.jacobian(TokamakCoils(0.5f0, 1.0f0, 1.0f3, 500.0f0), r32)
+        @test eltype(J_tc32) === Float32
+        @test all(isfinite, J_tc32)
+    end
+end
+
 end # module test_forwarddiff

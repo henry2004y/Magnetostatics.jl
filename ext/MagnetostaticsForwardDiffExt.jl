@@ -88,4 +88,29 @@ function Magnetostatics._odil_local_val_and_jac!(
     return nothing
 end
 
+@inline function Magnetostatics._erf(x::ForwardDiff.Dual{T}) where {T}
+    v = ForwardDiff.value(x)
+    vf = float(v)
+    d = (2 / sqrt(one(vf) * π)) * exp(-vf * vf)
+    return ForwardDiff.Dual{T}(Magnetostatics._erf(v), d * ForwardDiff.partials(x))
+end
+
+@inline function Magnetostatics._besselj0(x::ForwardDiff.Dual{T}) where {T}
+    v = ForwardDiff.value(x)
+    return ForwardDiff.Dual{T}(
+        Magnetostatics._besselj0(v),
+        -Magnetostatics._besselj1(v) * ForwardDiff.partials(x),
+    )
+end
+
+@inline function Magnetostatics._besselj1(x::ForwardDiff.Dual{T}) where {T}
+    v = ForwardDiff.value(x)
+    j1 = Magnetostatics._besselj1(v)
+    j0 = Magnetostatics._besselj0(v)
+    d = abs(v) < 1.0e-4 ?
+        oftype(j0, 0.5) - oftype(j0, 0.1875) * (v * v) :
+        j0 - j1 / v
+    return ForwardDiff.Dual{T}(j1, d * ForwardDiff.partials(x))
+end
+
 end # module MagnetostaticsForwardDiffExt
