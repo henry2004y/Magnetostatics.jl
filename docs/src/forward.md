@@ -11,7 +11,7 @@ If the inputs are measured fields rather than known sources, start with
 
 | Known input | Method | Assumptions and scope | Worked example |
 |:--|:--|:--|:--|
-| Parameters of a supported field model | Analytical fields such as [`Dipole`](@ref), [`CurrentLoopAnalytic`](@ref), [`Solenoid`](@ref), [`HelmholtzCoil`](@ref), [`AntiHelmholtzCoil`](@ref), permanent magnets ([`SphereMagnet`](@ref), [`CylinderMagnet`](@ref), [`CuboidMagnet`](@ref)), and [`HarrisSheet`](@ref) | Geometry and physics are fixed by the selected model; combine/transform models with `+`, `-`, `*`, `/`, [`translate_field`](@ref), and [`rotate_field`](@ref) | [Dipole](@ref dipole_example), [current sheets](examples/current_sheet.md) |
+| Parameters of a supported field model | Analytical fields such as [`Dipole`](@ref), [`CurrentLoopAnalytic`](@ref), [`Solenoid`](@ref), [`HelmholtzCoil`](@ref), [`AntiHelmholtzCoil`](@ref), permanent magnets ([`SphereMagnet`](@ref), [`CylinderMagnet`](@ref), [`CuboidMagnet`](@ref)), and [`HarrisSheet`](@ref) | Geometry and physics are fixed by the selected model; combine/transform models with `+`, `-`, `*`, `/`, [`translate_field`](@ref), and [`rotate_field`](@ref) | [Dipole](@ref dipole_example), [permanent magnets](@ref permanent_magnets_example), [current sheets](examples/current_sheet.md) |
 | Discretized wire geometry, loops, or multi-source collections | [`BiotSavart`](@ref), [`MultiSource`](@ref) | Numerical line integration with optional `core_radius` regularization and [`PeriodicBoundary`](@ref) image summation; accuracy depends on wire discretization | [Biot-Savart solver](@ref biot_savart_example) |
 | Volumetric current on a uniform grid | [`FFTSolver`](@ref) | Periodic spectral solution by default; exact free-space Coulomb kernel with [`OpenBoundary`](@ref) (`rfft`-accelerated; supports both `B` and [`vector_potential`](@ref)) | [FFT solver](examples/fft.md) |
 | Volumetric current on a Cartesian grid with Dirichlet boundaries | [`PoissonSolver`](@ref) | SPD finite-difference solve of the vector-potential Poisson equation with [`PrescribedBoundary`](@ref), [`multipole_boundary`](@ref), or fast zero-Dirichlet [`DSTFactorization`](@ref); wrap gridded output in [`GridMagneticField`](@ref) for continuous pointwise interpolation and `current_density` | [Poisson solver](examples/poisson.md) |
@@ -52,6 +52,7 @@ all solvers use pointwise evaluation.
 ## Example families
 
 - **Sources and geometry:** [dipoles](examples/dipole.md),
+  [permanent magnets](@ref permanent_magnets_example),
   [current loops](examples/current_loop.md), [knotted wires](examples/trefoil_knot.md),
   and [magnetic mirrors](examples/magnetic_mirror.md).
 - **Plasma and laboratory configurations:** [tokamaks](examples/tokamak.md),
