@@ -213,6 +213,60 @@ end
     return c1 - _cel(kc, p, 0.0, p)
 end
 
+function _eval_sphere_magnet_a(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    M_vec = s.current * n_hat
+    r_rel = r - ctr
+    r_sq = dot(r_rel, r_rel)
+    if r_sq <= R * R
+        return (μ₀ / 3.0) * cross(M_vec, r_rel)
+    end
+    rmag = sqrt(r_sq)
+    m = ((4.0 / 3.0) * Float64(pi) * R^3) * M_vec
+    return (μ0_4π / (r_sq * rmag)) * cross(m, r_rel)
+end
+
+function _eval_cylinder_magnet_a(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    L = max(s.sep_or_len, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    dr = r - ctr
+    z_loc = dot(dr, n_hat)
+    rho_vec = dr - z_loc * n_hat
+    rho_sq = dot(rho_vec, rho_vec)
+    b0 = μ₀ * s.current
+    zp = z_loc + 0.5 * L
+    zm = z_loc - 0.5 * L
+    if rho_sq <= (1.0e-8 * R)^2
+        dp = sqrt(zp * zp + R * R)
+        dm = sqrt(zm * zm + R * R)
+        bz = 0.5 * b0 * (zp / dp - zm / dm)
+        return (0.5 * bz) * cross(n_hat, rho_vec)
+    end
+    rho_loc = sqrt(rho_sq)
+    rp = R + rho_loc
+    rm = R - rho_loc
+    dp = hypot(zp, rp)
+    dm = hypot(zm, rp)
+    kp = hypot(zp, rm) / dp
+    km = hypot(zm, rm) / dm
+    (kp < 1.0e-14 || km < 1.0e-14) && return zero(SVector{3, Float64})
+    bp = zp / dp
+    bm = zm / dm
+    gam = rm / rp
+    p = gam * gam
+    a_phi = (b0 * R / Float64(pi)) *
+        (bp * _gui_solenoid_a_kernel(kp, p) - bm * _gui_solenoid_a_kernel(km, p))
+    return (a_phi / rho_loc) * cross(n_hat, rho_vec)
+end
+
 function _eval_source_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float64}
     k = s.kind
     ctr = to_sv3(s.center)
@@ -403,35 +457,13 @@ function _eval_source_psi(
         end
         return acc
     elseif k == SRC_SPHERE_MAGNET
-        R = max(s.radius, 1.0e-4)
-        mz = s.current * n_hat[3]
-        dz = z - ctr[3]
-        r2 = rho * rho + dz * dz
-        if r2 <= R * R
-            return (1.0 / 3.0) * μ₀ * mz * rho * rho
-        end
-        return (1.0 / 3.0) * μ₀ * mz * R^3 * rho * rho / (r2 * sqrt(r2))
+        rho < 1.0e-9 && return 0.0
+        A = _eval_sphere_magnet_a(s, SA[rho, 0.0, z])
+        return rho * A[2]
     elseif k == SRC_CYLINDER_MAGNET
-        R = max(s.radius, 1.0e-4)
-        L = max(s.sep_or_len, 1.0e-4)
-        rho <= 1.0e-12 * R && return 0.0
-        zl = z - ctr[3]
-        zp = zl + 0.5 * L
-        zm = zl - 0.5 * L
-        rp = R + rho
-        rm = R - rho
-        dp = hypot(zp, rp)
-        dm = hypot(zm, rp)
-        kp = hypot(zp, rm) / dp
-        km = hypot(zm, rm) / dm
-        (kp < 1.0e-14 || km < 1.0e-14) && return 0.0
-        bp = zp / dp
-        bm = zm / dm
-        gam = rm / rp
-        p = gam * gam
-        a_phi = (μ₀ * s.current * R / Float64(pi)) *
-            (bp * _gui_solenoid_a_kernel(kp, p) - bm * _gui_solenoid_a_kernel(km, p))
-        return rho * a_phi
+        rho < 1.0e-9 && return 0.0
+        A = _eval_cylinder_magnet_a(s, SA[rho, 0.0, z])
+        return rho * A[2]
     end
     return 0.0
 end

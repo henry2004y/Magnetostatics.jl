@@ -1,6 +1,5 @@
 module PermanentMagnetsDemo
 
-using LinearAlgebra: dot
 using Magnetostatics
 using StaticArrays: @SMatrix, SA, SMatrix, SVector
 import WasmMakie
@@ -146,14 +145,15 @@ end
 function _populate_panels!(
         ax1::WasmMakie.Axis,
         ax2::WasmMakie.Axis3,
-        field::F,
+        field_1d::F1,
+        field_3d::F3,
         R::SMatrix{3, 3, Float64, 9},
         ishape::Int64,
         width::Float64,
         height::Float64,
         show_edge::Bool,
         lim::Float64,
-    ) where {F}
+    ) where {F1, F3}
     m_hat = R * SA[0.0, 0.0, 1.0]
     z_face = ishape == Int64(3) ? 0.5 * width : 0.5 * height
     s_max = max(1.6, z_face + 1.0)
@@ -163,7 +163,7 @@ function _populate_panels!(
     ymin = Inf
     ymax = -Inf
     for i in 1:ns
-        val = dot(field(R * SA[0.0, 0.0, ss[i]]), m_hat)
+        val = field_1d(SA[0.0, 0.0, ss[i]])[3]
         b_ax[i] = val
         if isfinite(val)
             val < ymin && (ymin = val)
@@ -176,7 +176,7 @@ function _populate_panels!(
         b_edge = Vector{Float64}(undef, ns)
         hw = 0.5 * width
         for i in 1:ns
-            val = dot(field(R * SA[hw, hw, ss[i]]), m_hat)
+            val = field_1d(SA[hw, hw, ss[i]])[3]
             b_edge[i] = val
             if isfinite(val)
                 val < ymin && (ymin = val)
@@ -222,8 +222,8 @@ function _populate_panels!(
         phi = 2.0 * Float64(pi) * Float64(k - 1) / Float64(nseed)
         sp, cp = sincos(phi)
         r0 = R * SA[r_seed * cp, r_seed * sp, 0.0]
-        xf, yf, zf, _ = trace_fieldline_3d(field, r0, 0.045, Int64(130), 1.0, stop_fn)
-        xb, yb, zb, _ = trace_fieldline_3d(field, r0, 0.045, Int64(130), -1.0, stop_fn)
+        xf, yf, zf, _ = trace_fieldline_3d(field_3d, r0, 0.045, Int64(130), 1.0, stop_fn)
+        xb, yb, zb, _ = trace_fieldline_3d(field_3d, r0, 0.045, Int64(130), -1.0, stop_fn)
         WasmMakie.lines!(ax2, xf, yf, zf; color = (:steelblue, 0.8), linewidth = 1.3)
         WasmMakie.lines!(ax2, xb, yb, zb; color = (:steelblue, 0.8), linewidth = 1.3)
         k += Int64(1)
@@ -249,8 +249,9 @@ function build_figure(
 
     fig = WasmMakie.Figure(; size = (860.0, 450.0), fontsize = 13)
     if ishape == Int64(1)
-        box = CuboidMagnet(SA[width, width, height], SA[0.0, 0.0, M0]; rotation = R)
-        b0 = dot(box(SA[0.0, 0.0, 0.0]), m_hat)
+        box_loc = CuboidMagnet(SA[width, width, height], SA[0.0, 0.0, M0])
+        box_rot = CuboidMagnet(SA[width, width, height], SA[0.0, 0.0, M0]; rotation = R)
+        b0 = box_loc(SA[0.0, 0.0, 0.0])[3]
         nz_d = 1.0 - b0 / (Magnetostatics.μ₀ * M0)
         title1 = "Axis B∥(s)  (B₀=" * string(round(b0; digits = 2)) *
             " T, Nz=" * string(round(nz_d; digits = 2)) * ")"
@@ -270,10 +271,13 @@ function build_figure(
             perspectiveness = 0.25,
             limits = (-lim, lim, -lim, lim, -lim, lim),
         )
-        _populate_panels!(ax1, ax2, box, R, ishape, width, height, show_edge, lim)
+        _populate_panels!(
+            ax1, ax2, box_loc, box_rot, R, ishape, width, height, show_edge, lim,
+        )
     elseif ishape == Int64(2)
-        cyl = CylinderMagnet(0.5 * width, height, M0; normal = m_hat)
-        b0 = dot(cyl(SA[0.0, 0.0, 0.0]), m_hat)
+        cyl_loc = CylinderMagnet(0.5 * width, height, M0)
+        cyl_rot = CylinderMagnet(0.5 * width, height, M0; normal = m_hat)
+        b0 = cyl_loc(SA[0.0, 0.0, 0.0])[3]
         nz_d = 1.0 - b0 / (Magnetostatics.μ₀ * M0)
         title1 = "Axis B∥(s)  (B₀=" * string(round(b0; digits = 2)) *
             " T, Nz=" * string(round(nz_d; digits = 2)) * ")"
@@ -293,10 +297,13 @@ function build_figure(
             perspectiveness = 0.25,
             limits = (-lim, lim, -lim, lim, -lim, lim),
         )
-        _populate_panels!(ax1, ax2, cyl, R, ishape, width, height, false, lim)
+        _populate_panels!(
+            ax1, ax2, cyl_loc, cyl_rot, R, ishape, width, height, false, lim,
+        )
     else
-        sph = SphereMagnet(M0 * m_hat, 0.5 * width)
-        b0 = dot(sph(SA[0.0, 0.0, 0.0]), m_hat)
+        sph_loc = SphereMagnet(SA[0.0, 0.0, M0], 0.5 * width)
+        sph_rot = SphereMagnet(M0 * m_hat, 0.5 * width)
+        b0 = sph_loc(SA[0.0, 0.0, 0.0])[3]
         nz_d = 1.0 - b0 / (Magnetostatics.μ₀ * M0)
         title1 = "Axis B∥(s)  (B₀=" * string(round(b0; digits = 2)) *
             " T, Nz=" * string(round(nz_d; digits = 2)) * ")"
@@ -316,7 +323,9 @@ function build_figure(
             perspectiveness = 0.25,
             limits = (-lim, lim, -lim, lim, -lim, lim),
         )
-        _populate_panels!(ax1, ax2, sph, R, ishape, width, height, false, lim)
+        _populate_panels!(
+            ax1, ax2, sph_loc, sph_rot, R, ishape, width, height, false, lim,
+        )
     end
     return fig
 end

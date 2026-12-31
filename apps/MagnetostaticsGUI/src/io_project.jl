@@ -143,6 +143,10 @@ function _fmt_sv(v::Vec3)::String
     return "SA[" * string(v.x) * ", " * string(v.y) * ", " * string(v.z) * "]"
 end
 
+@inline function _has_enabled_cuboid(scene::TopologyScene)::Bool
+    return any(s -> s.enabled && s.kind == SRC_CUBOID_MAGNET, scene.sources)
+end
+
 function generate_julia_script(scene::TopologyScene)::String
     if scene.use_custom_expr && !scene.expr_ok
         throw(ArgumentError("Cannot export script: invalid custom expression"))
@@ -152,6 +156,14 @@ function generate_julia_script(scene::TopologyScene)::String
             ArgumentError(
                 "Cannot export script: conducting chamber is not supported with " *
                     "custom expressions"
+            )
+        )
+    end
+    if scene.chamber.enabled && _has_enabled_cuboid(scene)
+        throw(
+            ArgumentError(
+                "Cannot export script: conducting chamber is not supported with " *
+                    "CuboidMagnet sources"
             )
         )
     end
@@ -460,6 +472,9 @@ function write_julia_script(path::String, scene::TopologyScene)::Bool
         return false
     end
     if scene.chamber.enabled && scene.use_custom_expr
+        return false
+    end
+    if scene.chamber.enabled && _has_enabled_cuboid(scene)
         return false
     end
     parent = dirname(abspath(path))

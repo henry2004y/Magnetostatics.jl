@@ -937,6 +937,22 @@ using Test
         @test isfinite(eval_psi(s_sph, 0.8, 0.0, 0.2))
         @test occursin("SphereMagnet(", generate_julia_script(s_sph))
 
+        # Transverse magnetization and off-axis center contribute to SphereMagnet flux
+        s_sph.sources[1].normal = Vec3(1.0, 0.0, 0.0)
+        s_sph.sources[1].center = Vec3(0.1, -0.2, 0.05)
+        dip_off = Dipole(
+            SA[(4.0 * π / 3.0) * R_sph^3 * M0, 0.0, 0.0], SA[0.1, -0.2, 0.05],
+        )
+        psi_sph_ext = eval_psi(s_sph, 0.8, 0.0, 0.2)
+        psi_dip_ref = 0.8 * vector_potential(dip_off, SA[0.8, 0.0, 0.2])[2]
+        @test abs(psi_sph_ext) > 0.0
+        @test isapprox(psi_sph_ext, psi_dip_ref; rtol = 1.0e-12)
+        r_in_rel = SA[0.2, 0.0, 0.1] - SA[0.1, -0.2, 0.05]
+        psi_in_ref = 0.2 * (
+            (MagnetostaticsCore.μ₀ / 3.0) * cross(SA[M0, 0.0, 0.0], r_in_rel)
+        )[2]
+        @test isapprox(eval_psi(s_sph, 0.2, 0.0, 0.1), psi_in_ref; rtol = 1.0e-12)
+
         # CylinderMagnet: exact on-axis formula, finite off-axis B & psi, script export
         s_cyl = TopologyScene(; preset_id = Int32(1))
         empty!(s_cyl.sources)
@@ -949,7 +965,14 @@ using Test
         @test isapprox(b_cyl0.z, b_cyl_ref; rtol = 1.0e-12)
         b_cyl_off = eval_b(s_cyl, Vec3(0.45, -0.2, 0.35))
         @test all(isfinite, (b_cyl_off.x, b_cyl_off.y, b_cyl_off.z))
-        @test isfinite(eval_psi(s_cyl, 0.45, 0.0, 0.35))
+        psi_cyl_pos = eval_psi(s_cyl, 0.45, 0.0, 0.35)
+        @test isfinite(psi_cyl_pos) && abs(psi_cyl_pos) > 0.0
+        s_cyl.sources[1].normal = Vec3(0.0, 0.0, -1.0)
+        @test isapprox(eval_psi(s_cyl, 0.45, 0.0, 0.35), -psi_cyl_pos; rtol = 1.0e-12)
+        s_cyl.sources[1].normal = Vec3(1.0, 0.0, 0.0)
+        s_cyl.sources[1].center = Vec3(0.1, -0.1, 0.05)
+        psi_cyl_tr = eval_psi(s_cyl, 0.45, 0.0, 0.35)
+        @test isfinite(psi_cyl_tr) && abs(psi_cyl_tr) > 0.0
         @test occursin("CylinderMagnet(", generate_julia_script(s_cyl))
 
         # CuboidMagnet: cube identity, edge-extension smoothness (PR #115), demag trace
@@ -1025,6 +1048,13 @@ using Test
             shot_p = joinpath(tmp, "cuboid_magnet.png")
             @test render_screenshot(shot_p; preset_id = Int32(9))
             @test isfile(shot_p) && filesize(shot_p) > 1000
+
+            # CuboidMagnet + conducting chamber is rejected during script export
+            s_edge.chamber = default_chamber(; enabled = true)
+            @test_throws ArgumentError generate_julia_script(s_edge)
+            @test !write_julia_script(joinpath(tmp, "cub_ch.jl"), s_edge)
+            s_edge.sources[1].enabled = false
+            @test occursin("ConductingCylinder", generate_julia_script(s_edge))
         end
     end
 end
