@@ -45,8 +45,7 @@ B_exact = getB_loop(SVector(0.0, 0.0, 0.5), loop)
   Standalone interactive desktop GUI built on Strata.jl and `MagnetostaticsCore.jl` for
   designing 3D magnetic field topologies, inspecting slices and nulls, running inverse
   solvers via an optional worker, and handing off `.vti` grids to `TestParticleGUI`.
-  See the [Desktop GUI](@ref gui_guide) guide for setup (currently awaiting General
-  registry registration).
+  See the [Desktop GUI](@ref gui_guide) guide for installation and usage.
 - [FieldTracer.jl](https://github.com/henry2004y/FieldTracer.jl): Field-line tracing
   for analytical and reconstructed fields through a `(position, arc_length)` callback,
   and for numerical fields through component arrays on grids. See the

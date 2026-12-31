@@ -57,16 +57,13 @@ for screenshots and an overview.
 
 ### For Julia users (`Pkg.Apps`, Julia 1.12+)
 
-`MagnetostaticsGUI` is currently awaiting registration in the Julia General registry.
-Install directly from GitHub now, or from the General registry once registration
-completes:
+Install the standalone `magnetostatics-gui` command via Julia's package manager:
 
 ```julia
 using Pkg
-# Available immediately from GitHub:
-Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
-# Once registered in the Julia General registry:
 Pkg.Apps.add("MagnetostaticsGUI")
+# Or install the latest development version from GitHub:
+Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
 ```
 
 Or develop from a local repository checkout:
@@ -98,9 +95,8 @@ julia --project=apps/MagnetostaticsGUI apps/MagnetostaticsGUI/run.jl --with-work
 
 ### For non-Julia users (Standalone Bundles)
 
-Once `MagnetostaticsGUI` completes General registration and its first release is tagged,
-prebuilt native bundles (compiled with `JuliaC.jl --trim=safe`, no Julia installation
-required) will be attached to `MagnetostaticsGUI-v*` entries on
+Prebuilt native bundles (compiled with `JuliaC.jl --trim=safe`, no Julia installation
+required) are attached to `MagnetostaticsGUI-v*` entries on
 [GitHub Releases](https://github.com/henry2004y/Magnetostatics.jl/releases):
 
 - **Windows (`x86_64`)**: extract `magnetostatics-gui-windows-x86_64.zip` and run
