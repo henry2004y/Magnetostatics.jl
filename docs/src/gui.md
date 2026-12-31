@@ -14,9 +14,7 @@ heavy forward and inverse solvers from `Magnetostatics.jl`.
 
 ## Prebuilt Standalone Apps (No Julia Required)
 
-Once `MagnetostaticsGUI` completes registration in the Julia General registry and its
-first release is tagged, prebuilt native bundles will be attached to
-`MagnetostaticsGUI-v*` entries on
+Download the archive for your platform from the latest `MagnetostaticsGUI-v*` entry on
 [GitHub Releases](https://github.com/henry2004y/Magnetostatics.jl/releases):
 
 - **macOS (`arm64`)**: open `magnetostatics-gui-macos-aarch64.dmg`, drag
@@ -45,16 +43,13 @@ first release is tagged, prebuilt native bundles will be attached to
 
 ## Installing & Launching (Julia 1.12+)
 
-`MagnetostaticsGUI` is currently awaiting registration in the Julia General registry.
-Install directly from GitHub now, or from the General registry once registration
-completes:
+Install as a `Pkg.Apps` command from the General registry:
 
 ```julia
 using Pkg
-# Available immediately from GitHub:
-Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
-# Once registered in the Julia General registry:
 Pkg.Apps.add("MagnetostaticsGUI")
+# Or install the latest development version from GitHub:
+Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
 ```
 
 With `~/.julia/bin` on your `PATH`, launch from any terminal:

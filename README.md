@@ -72,18 +72,18 @@ app for designing 3D magnetic topologies interactively, inspecting 2D slices and
 null/X/O-points, exporting ParaView/`TestParticleGUI` `.vti` grids, and connecting AI
 agents over localhost MCP (`127.0.0.1:47322`).
 
-It is currently awaiting registration in the Julia General registry. On Julia 1.12+, you
-can install it immediately from GitHub via `Pkg.Apps`:
+On Julia 1.12+, install it via `Pkg.Apps`:
 
 ```julia
 using Pkg
+Pkg.Apps.add("MagnetostaticsGUI")
+# Or install the latest development version from GitHub:
 Pkg.Apps.add(; url = "https://github.com/henry2004y/Magnetostatics.jl", subdir = "apps/MagnetostaticsGUI")
 ```
 
-Once registered, `Pkg.Apps.add("MagnetostaticsGUI")` and prebuilt standalone bundles
-for `MagnetostaticsGUI-v*` on
-[GitHub Releases](https://github.com/henry2004y/Magnetostatics.jl/releases) will also be
-available. See the
+Prebuilt standalone bundles (no Julia required) are also attached to
+`MagnetostaticsGUI-v*` entries on
+[GitHub Releases](https://github.com/henry2004y/Magnetostatics.jl/releases). See the
 [Desktop GUI documentation](https://henry2004y.github.io/Magnetostatics.jl/dev/gui) for
 CLI options, worker setup, bundle instructions, and MCP configuration.
 
