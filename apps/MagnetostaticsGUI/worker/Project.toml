@@ -1,6 +1,6 @@
 name = "MagnetostaticsWorker"
 uuid = "b41d8a32-7c4e-4f19-9a2e-6d3c5b8f1042"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Hongyang Zhou <hyzhou@umich.edu> and contributors"]
 
 [deps]
