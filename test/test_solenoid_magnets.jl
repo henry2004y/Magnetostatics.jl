@@ -205,6 +205,17 @@ end
         @test box_rot(pt_test) ≈ box_tf(pt_test - c) rtol = 1.0e-12
         @test current_density(box, pt_in) == SVector(0.0, 0.0, 0.0)
         @test all(isfinite, box(c + 0.5 * dims))
+
+        # Field is smooth across the extension of an edge
+        box0 = CuboidMagnet(dims, M)
+        h = 0.5 * dims
+        for s in (-1.0, 1.0), pt_edge in (
+                    SVector(s * 1.2, h[2], h[3]),
+                    SVector(h[1], s * 1.2, h[3]),
+                    SVector(h[1], h[2], s * 1.2),
+                )
+            @test box0(pt_edge) ≈ box0(pt_edge + SVector(1.0e-9, 1.0e-9, 1.0e-9)) rtol = 1.0e-7
+        end
         @test_throws ArgumentError CuboidMagnet(SA[-0.5, 1.0, 1.0], M)
         @test_throws ArgumentError CuboidMagnet(dims, M; rotation = 2.0 * R)
         @test_throws ArgumentError CuboidMagnet(

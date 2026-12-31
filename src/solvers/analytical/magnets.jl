@@ -134,7 +134,8 @@ end
 @inline function _stable_log_minus(R::T, d::T, rp2::T) where {T <: Real}
     fmin = floatmin(float(T))
     return if d > zero(T)
-        log(max(rp2 / (R + d), fmin))
+        # `rp2` cancels between the corners of an edge, `R + d` does not: clamp only `rp2`
+        log(max(rp2, fmin)) - log(R + d)
     else
         log(max(R - d, fmin))
     end
