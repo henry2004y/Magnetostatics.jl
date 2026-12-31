@@ -10,12 +10,12 @@ for screenshots and an overview.
 
 ## Features
 
-- **8 Built-in Topology Presets**: Helmholtz, Anti-Helmholtz (3D Null), Magnetic Mirror,
-  Magnetic Bottle, FLARE Reconnection, Solov'ev Equilibrium, Fadeev Island, and Tilted
-  Dipole + Guide.
-- **11 Magnetic Source Kinds**: Current Loop, Helmholtz Pair, Anti-Helmholtz Pair,
+- **9 Built-in Topology Presets**: Helmholtz, Anti-Helmholtz (3D Null), Magnetic Mirror,
+  Magnetic Bottle, FLARE Reconnection, Solov'ev Equilibrium, Fadeev Island, Tilted
+  Dipole + Guide, and Cuboid Magnet.
+- **14 Magnetic Source Kinds**: Current Loop, Helmholtz Pair, Anti-Helmholtz Pair,
   Solenoid, Magnetic Dipole, Uniform Field, Torus Knot Wire, Harris Sheet, Fadeev Island,
-  Solov'ev Equilibrium, and FLARE Coils.
+  Solov'ev Equilibrium, FLARE Coils, Sphere Magnet, Cylinder Magnet, and Cuboid Magnet.
 - **Live Conducting Vacuum Chamber (`ConductingCylinder`)**: Toggle the axisymmetric
   conducting vessel on/off, adjust `Wall R`, `Wall Z`, `Inner R`, `Pulse Time t [ms]`,
   and `Screen External EF`, and inspect live `τ₁` and `max|K|` readouts.
@@ -135,9 +135,10 @@ Bundles and archives are written to `apps/MagnetostaticsGUI/build/dist/`.
 
 ### Optional CLI Flags
 
-- `--preset=1..8`: Initial magnetic topology preset (`1`: Helmholtz, `2`: Anti-Helmholtz
+- `--preset=1..9`: Initial magnetic topology preset (`1`: Helmholtz, `2`: Anti-Helmholtz
   (3D Null), `3`: Magnetic Mirror, `4`: Magnetic Bottle, `5`: FLARE Reconnection,
-  `6`: Solov'ev Equilibrium, `7`: Fadeev Island, `8`: Tilted Dipole + Guide)
+  `6`: Solov'ev Equilibrium, `7`: Fadeev Island, `8`: Tilted Dipole + Guide, `9`: Cuboid
+  Magnet)
 - `--cpu`: Use software CPU rasterizer instead of OpenGL 3.3
 - `--light` / `--theme=dark|light|starship|high-contrast`: Theme preset
 - `--density=compact|standard|comfortable`: UI layout density
@@ -318,8 +319,8 @@ Add one of the following snippets to Antigravity's `mcp_config.json` or Gemini C
 | Tool | Category | Purpose & Key Arguments |
 | :--- | :--- | :--- |
 | `get_state` | Inspect | Return current preset, sources, custom expression status, slice settings, metrics, nulls, worker status, and undo depth. |
-| `set_preset` | Setup | Switch to one of the 8 built-in magnetic topology presets (`preset`). |
-| `manage_sources` | Setup | `add`, `update`, `toggle`, or `delete` sources (`action`, `id`, `kind`, `enabled`, `radius`, `sep_or_len`, `current`, `center`, `normal`). |
+| `set_preset` | Setup | Switch to one of the 9 built-in magnetic topology presets (`preset`). |
+| `manage_sources` | Setup | `add`, `update`, `toggle`, or `delete` sources (`action`, `id`, `kind`, `enabled`, `radius`, `sep_or_len`, `current`, `p1`, `center`, `normal`). |
 | `set_analytical_field` | Setup | Compile and optionally enable a custom `B(x, y, z)` script in the zero-`eval` bytecode VM (`code`, `enabled`). |
 | `evaluate_field` | Analyze | Evaluate `B` `[T]`, `|B|` `[T]`, and flux `psi` at `[x, y, z]` `point` or `points` in SI units. |
 | `analyze_topology` | Analyze | Re-run null search, ROI uniformity/mirror metrics, and 1D cut summary. |

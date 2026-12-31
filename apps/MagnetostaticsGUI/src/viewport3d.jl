@@ -230,6 +230,54 @@ function _draw_source3d!(
         _draw_circle3d!(list, p, Vec3(0.0, 0.0, -s.p2), zh, s.p1, alt_c, lw)
     elseif k == SRC_SOLOVEV
         _draw_circle3d!(list, p, s.center, Vec3(0.0, 0.0, 1.0), s.radius, coil_c, 1.6f0)
+    elseif k == SRC_SPHERE_MAGNET
+        rad = max(s.radius, 0.02)
+        _draw_circle3d!(list, p, s.center, Vec3(0.0, 0.0, 1.0), rad, alt_c, 1.3f0)
+        _draw_circle3d!(list, p, s.center, Vec3(1.0, 0.0, 0.0), rad, alt_c, 1.1f0)
+        _draw_circle3d!(list, p, s.center, Vec3(0.0, 1.0, 0.0), rad, alt_c, 1.1f0)
+        _seg3d!(list, p, s.center, s.center + (1.35 * rad) * nh, coil_c, lw)
+        _seg3d!(list, p, s.center - (1.35 * rad) * nh, s.center, alt_c, lw)
+    elseif k == SRC_CYLINDER_MAGNET
+        rad = max(s.radius, 0.02)
+        hz = 0.5 * max(s.sep_or_len, 0.02)
+        ref = abs(nh.z) < 0.9 ? Vec3(0.0, 0.0, 1.0) : Vec3(1.0, 0.0, 0.0)
+        u = vnormalize(vcross(ref, nh))
+        v = vcross(nh, u)
+        side_c = light ? rgba(71, 85, 105, 210) : rgba(148, 163, 184, 210)
+        _draw_circle3d!(list, p, s.center + hz * nh, nh, rad, coil_c, lw)
+        _draw_circle3d!(list, p, s.center - hz * nh, nh, rad, alt_c, lw)
+        for dir_v in (u, -u, v, -v)
+            _seg3d!(
+                list, p,
+                s.center + rad * dir_v - hz * nh,
+                s.center + rad * dir_v + hz * nh,
+                side_c, 1.4f0,
+            )
+        end
+    elseif k == SRC_CUBOID_MAGNET
+        hx = 0.5 * max(s.radius, 0.02)
+        hy = 0.5 * max(s.p1 > 0.0 ? s.p1 : s.radius, 0.02)
+        hz = 0.5 * max(s.sep_or_len, 0.02)
+        rmat = _magnet_frame(to_sv3(nh))
+        ctr = to_sv3(s.center)
+        side_c = light ? rgba(71, 85, 105, 210) : rgba(148, 163, 184, 210)
+        c1 = from_sv3(ctr + rmat * SA[-hx, -hy, -hz])
+        c2 = from_sv3(ctr + rmat * SA[hx, -hy, -hz])
+        c3 = from_sv3(ctr + rmat * SA[hx, hy, -hz])
+        c4 = from_sv3(ctr + rmat * SA[-hx, hy, -hz])
+        c5 = from_sv3(ctr + rmat * SA[-hx, -hy, hz])
+        c6 = from_sv3(ctr + rmat * SA[hx, -hy, hz])
+        c7 = from_sv3(ctr + rmat * SA[hx, hy, hz])
+        c8 = from_sv3(ctr + rmat * SA[-hx, hy, hz])
+        for (a, b) in ((c1, c2), (c2, c3), (c3, c4), (c4, c1))
+            _seg3d!(list, p, a, b, alt_c, lw)
+        end
+        for (a, b) in ((c5, c6), (c6, c7), (c7, c8), (c8, c5))
+            _seg3d!(list, p, a, b, coil_c, lw)
+        end
+        for (a, b) in ((c1, c5), (c2, c6), (c3, c7), (c4, c8))
+            _seg3d!(list, p, a, b, side_c, 1.4f0)
+        end
     end
     return nothing
 end

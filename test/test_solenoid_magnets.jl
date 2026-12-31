@@ -216,6 +216,16 @@ end
                 )
             @test box0(pt_edge) ≈ box0(pt_edge + SVector(1.0e-9, 1.0e-9, 1.0e-9)) rtol = 1.0e-7
         end
+
+        # Field on a face equals the average of interior and exterior limits
+        for (pt_face, dp) in (
+                (SVector(0.0, 0.0, h[3]), SVector(0.0, 0.0, 1.0e-8)),
+                (SVector(0.1, -0.15, -h[3]), SVector(0.0, 0.0, 1.0e-8)),
+                (SVector(h[1], 0.1, 0.2), SVector(1.0e-8, 0.0, 0.0)),
+            )
+            @test box0(pt_face) ≈
+                0.5 * (box0(pt_face - dp) + box0(pt_face + dp)) rtol = 1.0e-7
+        end
         @test_throws ArgumentError CuboidMagnet(SA[-0.5, 1.0, 1.0], M)
         @test_throws ArgumentError CuboidMagnet(dims, M; rotation = 2.0 * R)
         @test_throws ArgumentError CuboidMagnet(

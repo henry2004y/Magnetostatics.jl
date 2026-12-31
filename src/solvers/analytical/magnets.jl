@@ -155,6 +155,11 @@ end
     return -atan(den / num)
 end
 
+@inline function _box_indicator(coord::T, h::T) where {T <: Real}
+    a = abs(coord)
+    return a < h ? one(T) : (a == h ? T(0.5) : zero(T))
+end
+
 function (field::CuboidMagnet{T})(r) where {T}
     @boundscheck length(r) >= 3 ||
         throw(ArgumentError("Input must have at least 3 elements."))
@@ -189,9 +194,10 @@ function (field::CuboidMagnet{T})(r) where {T}
         Hz += s * (M[1] * ly + M[2] * lx + M[3] * tz)
     end
     H = SVector{3, FT}(Hx, Hy, Hz) / (4 * FT(π))
-    inside = abs(r_loc[1]) <= half[1] && abs(r_loc[2]) <= half[2] &&
-        abs(r_loc[3]) <= half[3]
-    B_loc = FT(μ₀) * (inside ? H + M : H)
+    w = _box_indicator(r_loc[1], FT(half[1])) *
+        _box_indicator(r_loc[2], FT(half[2])) *
+        _box_indicator(r_loc[3], FT(half[3]))
+    B_loc = FT(μ₀) * (H + w * M)
     return field.rotation * B_loc
 end
 

@@ -39,6 +39,7 @@ makedocs(;
         "Examples" => [
             "Sources and Geometry" => [
                 "Magnetic Dipole" => "examples/dipole.md",
+                "Permanent Magnets" => "examples/permanent_magnets.md",
                 "Current Loop" => "examples/current_loop.md",
                 "Trefoil Knot" => "examples/trefoil_knot.md",
                 "Magnetic Mirror" => "examples/magnetic_mirror.md",

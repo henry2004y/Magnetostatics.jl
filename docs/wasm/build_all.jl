@@ -2,6 +2,7 @@ module WasmDemos
 
 include("common.jl")
 include("dipole.jl")
+include("permanent_magnets.jl")
 include("current_loop.jl")
 include("magnetic_mirror.jl")
 include("flare.jl")
@@ -16,6 +17,7 @@ include("reconstruction_preview.jl")
 
 const DEMO_MODULES = (
     DipoleDemo,
+    PermanentMagnetsDemo,
     CurrentLoopDemo,
     MagneticMirrorDemo,
     FlareDemo,

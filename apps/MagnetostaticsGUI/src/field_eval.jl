@@ -64,6 +64,209 @@ function _eval_knot_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float64
     return b_sum
 end
 
+@inline function _magnet_frame(n_hat::SVector{3, Float64})::SMatrix{3, 3, Float64, 9}
+    ref = abs(n_hat[3]) < 0.9 ? SA[0.0, 0.0, 1.0] : SA[1.0, 0.0, 0.0]
+    v = normalize(cross(n_hat, ref))
+    u = cross(v, n_hat)
+    return SMatrix{3, 3, Float64, 9}(
+        u[1], u[2], u[3],
+        v[1], v[2], v[3],
+        n_hat[1], n_hat[2], n_hat[3],
+    )
+end
+
+@inline function _gui_stable_log_minus(R::Float64, d::Float64, rp2::Float64)::Float64
+    fmin = floatmin(Float64)
+    return if d > 0.0
+        # `rp2` cancels between the corners of an edge, `R + d` does not: clamp only `rp2`
+        log(max(rp2, fmin)) - log(R + d)
+    else
+        log(max(R - d, fmin))
+    end
+end
+
+@inline function _gui_cuboid_atan(num::Float64, den::Float64)::Float64
+    if abs(den) >= abs(num)
+        !(abs(den) > 0.0) && return 0.0
+        return atan(num / den)
+    end
+    half_pi = 0.5 * Float64(pi)
+    if den > 0.0
+        return (num > 0.0 ? half_pi : -half_pi) - atan(den / num)
+    elseif den < 0.0
+        return (num > 0.0 ? -half_pi : half_pi) - atan(den / num)
+    end
+    return -atan(den / num)
+end
+
+function _eval_sphere_magnet_b(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    M_vec = s.current * n_hat
+    r_rel = r - ctr
+    if dot(r_rel, r_rel) <= R * R
+        return ((2.0 / 3.0) * μ₀) * M_vec
+    end
+    m = ((4.0 / 3.0) * Float64(pi) * R^3) * M_vec
+    return Dipole(m, ctr)(r)
+end
+
+function _eval_cylinder_magnet_b(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    L = max(s.sep_or_len, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    dr = r - ctr
+    z = dot(dr, n_hat)
+    rho_vec = dr - z * n_hat
+    rho_sq = dot(rho_vec, rho_vec)
+    b0 = μ₀ * s.current
+    zp = z + 0.5 * L
+    zm = z - 0.5 * L
+    if rho_sq <= (1.0e-8 * R)^2
+        dp2 = zp * zp + R * R
+        dm2 = zm * zm + R * R
+        dp = sqrt(dp2)
+        dm = sqrt(dm2)
+        bz = 0.5 * b0 * (zp / dp - zm / dm)
+        b_over_rho = 0.25 * b0 * R * R * (inv(dm2 * dm) - inv(dp2 * dp))
+        return b_over_rho * rho_vec + bz * n_hat
+    end
+    rho = sqrt(rho_sq)
+    rp = R + rho
+    rm = R - rho
+    dp = hypot(zp, rp)
+    dm = hypot(zm, rp)
+    kp = hypot(zp, rm) / dp
+    km = hypot(zm, rm) / dm
+    (kp < 1.0e-14 || km < 1.0e-14) && return zero(SVector{3, Float64})
+    ap = R / dp
+    am = R / dm
+    bp = zp / dp
+    bm = zm / dm
+    gam = rm / rp
+    p = gam * gam
+    b_rho = (b0 / Float64(pi)) *
+        (ap * _cel(kp, 1.0, 1.0, -1.0) - am * _cel(km, 1.0, 1.0, -1.0))
+    bz = (b0 * R / (Float64(pi) * rp)) *
+        (bp * _cel(kp, p, 1.0, gam) - bm * _cel(km, p, 1.0, gam))
+    return (b_rho / rho) * rho_vec + bz * n_hat
+end
+
+@inline function _gui_box_indicator(coord::Float64, h::Float64)::Float64
+    a = abs(coord)
+    return a < h ? 1.0 : (a == h ? 0.5 : 0.0)
+end
+
+function _eval_cuboid_magnet_b(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    lx = max(s.radius, 1.0e-4)
+    ly = max(s.p1 > 0.0 ? s.p1 : s.radius, 1.0e-4)
+    lz = max(s.sep_or_len, 1.0e-4)
+    dims = SA[lx, ly, lz]
+    half = 0.5 * dims
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    R_mat = _magnet_frame(n_hat)
+    r_loc = R_mat' * (r - ctr)
+    M_loc = SA[0.0, 0.0, s.current]
+    corner_tol = 1.0e-14 * maximum(dims)
+
+    Hx = 0.0
+    Hy = 0.0
+    Hz = 0.0
+    for sz in (-1.0, 1.0), sy in (-1.0, 1.0), sx in (-1.0, 1.0)
+        sgn = sx * sy * sz
+        dx = r_loc[1] - sx * half[1]
+        dy = r_loc[2] - sy * half[2]
+        dz = r_loc[3] - sz * half[3]
+        R2 = dx * dx + dy * dy + dz * dz
+        R2 <= corner_tol * corner_tol && continue
+        R = sqrt(R2)
+        lx_t = _gui_stable_log_minus(R, dx, dy * dy + dz * dz)
+        ly_t = _gui_stable_log_minus(R, dy, dz * dz + dx * dx)
+        lz_t = _gui_stable_log_minus(R, dz, dx * dx + dy * dy)
+        tx = _gui_cuboid_atan(dy * dz, dx * R)
+        ty = _gui_cuboid_atan(dz * dx, dy * R)
+        tz = _gui_cuboid_atan(dx * dy, dz * R)
+        Hx += sgn * (M_loc[1] * tx + M_loc[2] * lz_t + M_loc[3] * ly_t)
+        Hy += sgn * (M_loc[1] * lz_t + M_loc[2] * ty + M_loc[3] * lx_t)
+        Hz += sgn * (M_loc[1] * ly_t + M_loc[2] * lx_t + M_loc[3] * tz)
+    end
+    H = SA[Hx, Hy, Hz] / (4.0 * Float64(pi))
+    w = _gui_box_indicator(r_loc[1], half[1]) *
+        _gui_box_indicator(r_loc[2], half[2]) *
+        _gui_box_indicator(r_loc[3], half[3])
+    B_loc = μ₀ * (H + w * M_loc)
+    return R_mat * B_loc
+end
+
+@inline function _gui_solenoid_a_kernel(kc::Float64, p::Float64)::Float64
+    c1 = _cel(kc, 1.0, 0.0, 1.0)
+    !(abs(p) > 0.0) && return c1
+    return c1 - _cel(kc, p, 0.0, p)
+end
+
+function _eval_sphere_magnet_a(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    M_vec = s.current * n_hat
+    r_rel = r - ctr
+    r_sq = dot(r_rel, r_rel)
+    if r_sq <= R * R
+        return (μ₀ / 3.0) * cross(M_vec, r_rel)
+    end
+    rmag = sqrt(r_sq)
+    m = ((4.0 / 3.0) * Float64(pi) * R^3) * M_vec
+    return (μ0_4π / (r_sq * rmag)) * cross(m, r_rel)
+end
+
+function _eval_cylinder_magnet_a(
+        s::SourceSpec, r::SVector{3, Float64},
+    )::SVector{3, Float64}
+    R = max(s.radius, 1.0e-4)
+    L = max(s.sep_or_len, 1.0e-4)
+    ctr = to_sv3(s.center)
+    n_hat = to_sv3(vnormalize(s.normal))
+    dr = r - ctr
+    z_loc = dot(dr, n_hat)
+    rho_vec = dr - z_loc * n_hat
+    rho_sq = dot(rho_vec, rho_vec)
+    b0 = μ₀ * s.current
+    zp = z_loc + 0.5 * L
+    zm = z_loc - 0.5 * L
+    if rho_sq <= (1.0e-8 * R)^2
+        dp = sqrt(zp * zp + R * R)
+        dm = sqrt(zm * zm + R * R)
+        bz = 0.5 * b0 * (zp / dp - zm / dm)
+        return (0.5 * bz) * cross(n_hat, rho_vec)
+    end
+    rho_loc = sqrt(rho_sq)
+    rp = R + rho_loc
+    rm = R - rho_loc
+    dp = hypot(zp, rp)
+    dm = hypot(zm, rp)
+    kp = hypot(zp, rm) / dp
+    km = hypot(zm, rm) / dm
+    (kp < 1.0e-14 || km < 1.0e-14) && return zero(SVector{3, Float64})
+    bp = zp / dp
+    bm = zm / dm
+    gam = rm / rp
+    p = gam * gam
+    a_phi = (b0 * R / Float64(pi)) *
+        (bp * _gui_solenoid_a_kernel(kp, p) - bm * _gui_solenoid_a_kernel(km, p))
+    return (a_phi / rho_loc) * cross(n_hat, rho_vec)
+end
+
 function _eval_source_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float64}
     k = s.kind
     ctr = to_sv3(s.center)
@@ -148,6 +351,12 @@ function _eval_source_b(s::SourceSpec, r::SVector{3, Float64})::SVector{3, Float
             b += _loop_b(r, R_pf, I_p, SA[0.0, 0.0, 0.0], z_hat)
         end
         return b
+    elseif k == SRC_SPHERE_MAGNET
+        return _eval_sphere_magnet_b(s, r)
+    elseif k == SRC_CYLINDER_MAGNET
+        return _eval_cylinder_magnet_b(s, r)
+    elseif k == SRC_CUBOID_MAGNET
+        return _eval_cuboid_magnet_b(s, r)
     end
     return zero(SVector{3, Float64})
 end
@@ -247,6 +456,14 @@ function _eval_source_psi(
             acc += _loop_psi_rz(rho, z, R_pf, I_p, SA[0.0, 0.0, 0.0], zh)
         end
         return acc
+    elseif k == SRC_SPHERE_MAGNET
+        rho < 1.0e-9 && return 0.0
+        A = _eval_sphere_magnet_a(s, SA[rho, 0.0, z])
+        return rho * A[2]
+    elseif k == SRC_CYLINDER_MAGNET
+        rho < 1.0e-9 && return 0.0
+        A = _eval_cylinder_magnet_a(s, SA[rho, 0.0, z])
+        return rho * A[2]
     end
     return 0.0
 end
