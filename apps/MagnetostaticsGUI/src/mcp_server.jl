@@ -1,7 +1,7 @@
 const MCP_PROTOCOL_LATEST = "2025-03-26"
 const MCP_PROTOCOL_PREV = "2024-11-05"
 const MCP_SERVER_NAME = "magnetostatics-gui"
-const MCP_SERVER_VERSION = "0.1.0"
+const MCP_SERVER_VERSION = "0.2.0"
 const MCP_IDLE_TIMEOUT_NS = UInt64(60_000_000_000)
 
 const MCP_FWD_OK = Int32(0)
